@@ -90,12 +90,12 @@ _MINUS PROGRAM bad
 _END_
 ]])
 local msgs = {}
-for _, e in ipairs(errs) do msgs[#msgs+1] = e.message end
+for _, e in ipairs(errs) do msgs[#msgs+1] = e end
 table.sort(msgs)
-check("errors: блок b", table.concat(msgs):find("существует") ~= nil or table.concat(msgs):find("базовую") ~= nil)
-check("errors: delete bl|b|", table.concat(msgs):find("не удаляется") ~= nil)
-check("errors: return", table.concat(msgs):find("return только в функциях") ~= nil)
-check("errors: незакрытый if", table.concat(msgs):find("не закрыт end;") ~= nil)
+check("errors: блок b", table.concat(msgs):find("it exists") ~= nil or table.concat(msgs):find("base entity") ~= nil)
+check("errors: delete bl|b|", table.concat(msgs):find("cannot be deleted") ~= nil)
+check("errors: return", table.concat(msgs):find("return only inside functions") ~= nil)
+check("errors: незакрытый if", table.concat(msgs):find("not closed by end;") ~= nil)
 
 -- 5. minus.ignoreMarker: замена #pipe#/#semi# отключена для команды
 minus.ignoreMarker["rawWrite"] = false
@@ -122,7 +122,7 @@ _END_
 check("hook перехватил", hooked ~= nil and o == "done")
 
 -- 7. minus.manual: каждая команда проходит через hook
-minus.manual = true
+minus.manual(true)
 local seen = {}
 minus.hook = function(cmdText) seen[#seen+1] = cmdText; return false end
 r, o = run([[
@@ -130,7 +130,7 @@ _MINUS PROGRAM hostapi8
     write |x|;
 _END_
 ]])
-minus.manual = false
+minus.manual(false)
 minus.hook = nil
 check("manual: команды видны хосту", o == "x" and #seen >= 1)
 

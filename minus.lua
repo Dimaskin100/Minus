@@ -18,8 +18,8 @@ minus.blocks     = {}
 minus.types      = {}   -- зарезервированные имена типов (createType)
 minus.operations = {}   -- зарезервированные имена операций (co)
 minus.endCommands = {}  -- дополнительные команды хоста, завершающиеся end;
-minus.ignoreMarker = {} -- команды, в которых #pipe#/#semi# не заменяются
-minus.manual  = false   -- режим контроля: каждая команда сначала проходит hook
+minus.ignoreMarker = {} -- команды, в которых #_pipe_#/#_semi_# не заменяются
+minus._manual = false   -- режим контроля: каждая команда сначала проходит hook
 minus.infinityLimit = 100000
 minus.baseDir   = ""
 minus.hook = nil        -- function(cmdText, node|nil) -> true|false
@@ -45,7 +45,7 @@ local BUILTIN = {}
 for _, c in ipairs({
   "cv","set","ct","tab","tl","fl","vl","bl","cf","fft","bn","b",
   "write","get","if","else","end","for","inf","skip","stop","stopProgram",
-  "block","control","createType","co","createOperation","add","delete",
+  "block","control","createType","cty","co","createOperation","add","delete",
   "return","function.call","function.get","variable.get","variable.control",
   "table.add","table.del","table.free","table.compress","table.get",
   "vn","tn","fn","tyn","on","void","true","false","vt","transform",
@@ -81,11 +81,13 @@ local function tonumber_str(s)
 end
 
 -- литерал из пайпов: число / bool / void / одиночный символ (symbol) / text
--- маркеры #pipe#/#semi# заменяются здесь (кроме minus.ignoreMarker)
+-- маркеры #_pipe_#/#_semi_# заменяются здесь (кроме minus.ignoreMarker);
+-- при замене склеиваются со словами: |A #_pipe_# B| -> A|B
 local function parseLiteral(s)
+  if s == "?" then return VOID end -- литерал void
   if not (I.currentCmd and minus.ignoreMarker[I.currentCmd]) then
-    s = s:gsub(" #pipe# ", "|")
-    s = s:gsub(" #semi# ", ";")
+    s = s:gsub(" #_pipe_# ", "|"):gsub(" #pipe# ", "|")
+    s = s:gsub(" #_semi_# ", ";"):gsub(" #semi# ", ";")
   end
   if s == "void" then return VOID end
   local n = tonumber_str(s)
@@ -111,8 +113,12 @@ local function valToStr(v)
   if t == "bool" then return v.v and "true" or "false" end
   if t == "table" then
     local parts = {}
-    for _, e in ipairs(v.v) do
-      parts[#parts+1] = (e and e.t == "void") and "void" or valToStr(e)
+    local maxI = tabMax(v.v)
+    for i = 1, maxI do
+      local e = v.v[i]
+      if e == nil then parts[#parts+1] = "()" -- дыра от table.del
+      elseif e.t == "void" then parts[#parts+1] = "void"
+      else parts[#parts+1] = valToStr(e) end
     end
     return "{" .. table.concat(parts, " ") .. "}"
   end
@@ -132,6 +138,15 @@ local function valToStr(v)
   return tostring(v.v)
 end
 
+-- верхний индекс таблицы с учётом дыр (nil посреди массива)
+tabMax = function(list)
+  local maxI = #list
+  for k in pairs(list) do
+    if type(k) == "number" and k > maxI then maxI = k end
+  end
+  return maxI
+end
+
 local function truthy(v)
   if not v then return false end
   if v.t == "void" then return false end
@@ -146,6 +161,81 @@ local function transformVoid(v, other)
   if ot == "number" then return VNum(0) end
   if ot == "bool" then return VBool(false) end
   return VSym(" ")
+end
+
+local function tstrip(str)
+  return (str:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function escTrans(str)
+  return (str:gsub("|", " #_pipe_# "):gsub(";", " #_semi_# "))
+end
+
+local function unescTrans(str)
+  return (str:gsub(" #_pipe_# ", "|"):gsub(" #_semi_# ", ";")
+             :gsub("#_pipe_#", "|"):gsub("#_semi_#", ";"))
+end
+
+local function serializeVal(v)
+  local t = v and v.t or "void"
+  if t == "number" then return "n|" .. numToStr(v.v) .. "|"
+  elseif t == "bool" then return "b|" .. tostring(v.v) .. "|"
+  elseif t == "symbol" then return "s|" .. escTrans(valToStr(v)) .. "|"
+  elseif t == "text" then return "t|" .. escTrans(valToStr(v)) .. "|"
+  elseif t == "table" then return "tab|" .. serializeList(v.v) .. "|"
+  else return "v||" end
+end
+
+function serializeList(list)
+  if not list then return "" end
+  local parts = {}
+  local maxI = #list
+  for k in pairs(list) do
+    if type(k) == "number" and k > maxI then maxI = k end
+  end
+  for i = 1, maxI do parts[#parts+1] = serializeVal(list[i]) end
+  return table.concat(parts, ", ")
+end
+
+local function splitTransport(str)
+  local items, cur, depth = {}, {}, 0
+  for i = 1, #str do
+    local c = str:sub(i, i)
+    if c == "|" then
+      depth = (depth == 0) and 1 or 0
+      cur[#cur+1] = c
+    elseif c == "," and depth == 0 then
+      local item = tstrip(table.concat(cur))
+      if item ~= "" then items[#items+1] = item end
+      cur = {}
+    else
+      cur[#cur+1] = c
+    end
+  end
+  local item = tstrip(table.concat(cur))
+  if item ~= "" then items[#items+1] = item end
+  return items
+end
+
+local function parseTransport(str)
+  local list = {}
+  for _, item in ipairs(splitTransport(str)) do
+    local kind, body = item:match("^(%a+)|(.*)|$")
+    if kind == "n" then
+      list[#list+1] = VNum(tonumber(body) or 0)
+    elseif kind == "b" then
+      list[#list+1] = VBool(body == "true")
+    elseif kind == "s" then
+      list[#list+1] = VSym(unescTrans(body))
+    elseif kind == "t" then
+      list[#list+1] = VText(unescTrans(body))
+    elseif kind == "tab" then
+      list[#list+1] = VTab(parseTransport(body))
+    else
+      list[#list+1] = VOID
+    end
+  end
+  return list
 end
 
 -- ===========================================================================
@@ -200,16 +290,21 @@ local function splitCommands(body, line0, errs)
   line0 = line0 or 1
   local cmds, buf, inPipe, line = {}, {}, false, line0
   local startLine = line0
+  local inComment = false
   for i = 1, #body do
     local c = body:sub(i, i)
     if c == "\n" then line = line + 1 end
-    if c == "|" then
+    if inComment then
+      if c == ";" and not inPipe then inComment = false; buf = {}; startLine = line end
+    elseif c == "|" then
       inPipe = not inPipe
       buf[#buf+1] = c
     elseif c == ";" and not inPipe then
       cmds[#cmds+1] = { text = trim(table.concat(buf)), line = startLine }
       buf = {}
       startLine = line
+    elseif c == "!" and not inPipe and trim(table.concat(buf)) == "" then
+      inComment = true -- комментарий ! текст; до первой ;
     else
       buf[#buf+1] = c
     end
@@ -225,12 +320,13 @@ end
 -- замена маркеров: строго через пробел с обеих сторон
 local function replaceMarkers(text, cmdWord)
   if cmdWord and minus.ignoreMarker[cmdWord] then return text end
-  text = text:gsub(" #pipe# ", "|")
-  text = text:gsub(" #semi# ", ";")
+  text = text:gsub(" #_pipe_# ", "|"):gsub(" #pipe# ", "|")
+  text = text:gsub(" #_semi_# ", ";"):gsub(" #semi# ", ";")
   return text
 end
 
--- разбор на слова с сохранением пайп-групп (|текст с пробелами|)
+-- разбор на слова с сохранением пайп-групп (|текст с пробелами|);
+-- запятая вне пайпов — разделитель аргументов (канон Build 2)
 local function splitArgs(text)
   local ws, cur, inPipe = {}, {}, false
   for i = 1, #text do
@@ -238,7 +334,7 @@ local function splitArgs(text)
     if c == "|" then
       inPipe = not inPipe
       cur[#cur+1] = c
-    elseif not inPipe and c:match("%s") then
+    elseif not inPipe and (c:match("%s") or c == ",") then
       if #cur > 0 then ws[#ws+1] = table.concat(cur); cur = {} end
     else
       cur[#cur+1] = c
@@ -250,7 +346,7 @@ end
 
 local OPENERS = {
   ["if"] = true, ["for"] = true, inf = true, cf = true, block = true,
-  createType = true, co = true, createOperation = true,
+  createType = true, cty = true, co = true, createOperation = true,
 }
 
 local function isOpen(head)
@@ -268,36 +364,43 @@ local function buildAST(cmds, pos, stopAtEnd, errs)
     local c = cmds[pos]
     local text = c.text
     local head = firstWord(text) or ""
+    local llocal = false
+    local lbare = head:match("^l%.(%w+)$")
+    if lbare and isOpen(lbare) then
+      head = lbare
+      text = text:sub(3)
+      llocal = true
+    end
     if head == "end" then
       if stopAtEnd then return nodes, pos, "end" end
-      errs[#errs+1] = { line = c.line, message = "end; без открывающей команды" }
+      errs[#errs+1] = { line = c.line, arg = "end", message = "end; without opening command" }
       pos = pos + 1
     elseif head == "else" then
       if stopAtEnd then return nodes, pos, "else" end
-      errs[#errs+1] = { line = c.line, message = "else; вне if" }
+      errs[#errs+1] = { line = c.line, arg = "else", message = "else; outside if" }
       pos = pos + 1
     elseif isOpen(head) then
       local body, npos, tag = buildAST(cmds, pos + 1, true, errs)
       local els = nil
       if tag == "else" then
         if head ~= "if" then
-          errs[#errs+1] = { line = cmds[npos].line, message = "else; допустим только в if" }
+          errs[#errs+1] = { line = cmds[npos].line, arg = "else", message = "else; allowed only in if" }
         end
         els, npos, tag = buildAST(cmds, npos + 1, true, errs)
       end
       if tag ~= "end" then
-        errs[#errs+1] = { line = c.line, message = "блок '" .. head .. "' не закрыт end;" }
+        errs[#errs+1] = { line = c.line, arg = head, message = "block '" .. head .. "' not closed by end;" }
       end
       nodes[#nodes+1] = { kind = "blk", op = head, text = text,
-                          body = body, els = els, line = c.line }
+                          body = body, els = els, line = c.line, llocal = llocal }
       pos = npos + 1
     else
       nodes[#nodes+1] = { kind = "cmd", text = text, line = c.line }
       pos = pos + 1
     end
   end
-  if stopAtEnd then errs[#errs+1] = { line = cmds[#cmds] and cmds[#cmds].line or 1,
-    message = "неожиданный конец кода: ожидался end;" } end
+  if stopAtEnd then errs[#errs+1] = { line = cmds[#cmds] and cmds[#cmds].line or 1, arg = "program",
+    message = "unexpected end of code: expected end;" } end
   return nodes, pos, nil
 end
 
@@ -330,11 +433,7 @@ end
 -- вывод: хук писателя (тесты/встраивание) либо stdout + capture
 local function emit(s)
   I.out[#I.out+1] = s
-  if _G._minusWriter then
-    _G._minusWriter(s)
-  else
-    io.write(s)
-  end
+  if _G._minusWriter then _G._minusWriter(s) end
 end
 
 -- ===========================================================================
@@ -422,38 +521,62 @@ end
 -- создание (cv/ct): маршрутизация в блок объявления / локаль / глобал
 local function declareVar(env, ctx, name, value)
   if isReservedFor(env, "cmd", name) then return end
+  if name:match("^l%.") then
+    local lname = name:match("^l%.cv%s*(.+)$") or name:match("^l%.(.+)$")
+    if lname then ensureLocals(ctx)[lname] = value end
+    return
+  end
   local blk, key = name:match("^(%w+)%.(%w+)$")
   if blk then
     local B = getBlockData(env, blk)
-    if B then B.vars[key] = value end
+    if B then
+      if B.vars[key] == nil then B.vars[key] = value end -- переопределение запрещено
+    end
     return
   end
   if ctx and ctx.inBlockDecl then
     local B = getBlockData(env, ctx.inBlockDecl)
-    if B then B.vars[name] = value end
+    if B and B.vars[name] == nil then B.vars[name] = value end
     return
   end
-  if ctx and ctx.instance then ctx.instance[name] = value; return end
-  if ctx and ctx.inFunction then ensureLocals(ctx)[name] = value; return end
-  env.vars[name] = value
+  if ctx and ctx.instance then
+    local cur = ctx.instance[name]
+    if cur == nil or cur == VOID then ctx.instance[name] = value end
+    return
+  end
+  if ctx and ctx.func then
+    ensureLocals(ctx)[name] = value -- cv в теле функции — локальное
+    return
+  end
+  if env.vars[name] == nil then env.vars[name] = value end -- сначала delete
 end
 local function declareTable(env, ctx, name, list)
   if isReservedFor(env, "tab", name) then return end
+  if name:match("^l%.") then
+    local lname = name:match("^l%.ct%s*(.+)$") or name:match("^l%.(.+)$")
+    if lname then
+      ctx.localTabs = ctx.localTabs or {}
+      if ctx.localTabs[lname] == nil then ctx.localTabs[lname] = list end
+    end
+    return
+  end
   local blk, key = name:match("^(%w+)%.(%w+)$")
   if blk then
     local B = getBlockData(env, blk)
-    if B then B.tabs[key] = list end
+    if B and B.tabs[key] == nil then B.tabs[key] = list end
     return
   end
   if ctx and ctx.inBlockDecl then
     local B = getBlockData(env, ctx.inBlockDecl)
-    if B then B.tabs[name] = list end
+    if B and B.tabs[name] == nil then B.tabs[name] = list end
     return
   end
-  env.tabs[name] = list
+  if env.tabs[name] == nil then env.tabs[name] = list end
 end
 
 local function getTable(env, ctx, name)
+  if type(name) ~= "string" or name == "" then return nil end
+  name = resolveTwin(env, name)
   local blk, key = name:match("^(%w+)%.(%w+)$")
   if blk then
     local B = getBlockData(env, blk)
@@ -464,6 +587,7 @@ local function getTable(env, ctx, name)
     local B = getBlockData(env, ctx.inBlockDecl)
     if B and B.tabs[name] then return B.tabs[name] end
   end
+  if ctx and ctx.localTabs and ctx.localTabs[name] then return ctx.localTabs[name] end
   return env.tabs[name]
 end
 
@@ -496,7 +620,7 @@ local function tokenizeExpr(s)
       end
     elseif inPipe then
       buf[#buf+1] = c
-    elseif c:match("%s") then
+    elseif c:match("%s") or c == "," then
       flushBuf()
     else
       local two = s:sub(i, i + 1)
@@ -577,6 +701,8 @@ end
 
 -- чтение по термину-слову: tab/tl/fl/vl/bl, name.v|key|, name.tab|key|,
 -- b./l., vn/tn/fn/bn/tyn/on, true/false/void, числа
+local instantiateType -- форвард: определён в разделе типов
+
 local function readWordTerm(env, ctx, word, toks, pos)
   local function peekVal()
     local t = toks[pos]
@@ -585,19 +711,32 @@ local function readWordTerm(env, ctx, word, toks, pos)
   end
   if word == "function.call" then
     local nm, np = peekVal()
+    if not nm and toks[pos] and toks[pos].k == "word" and toks[pos].s == "v"
+       and toks[pos + 1] and toks[pos + 1].k == "val" then
+      local fv = getVar(env, ctx, toks[pos + 1].s)
+      nm = fv and ((fv.t == "fl" and fv.v) or valToStr(fv)) or toks[pos + 1].s
+      np = pos + 2
+    end
     if nm then
-      local argT = toks[np]
-      local arg, np2 = nil, np
-      if argT and argT.k == "val" then
-        local av = getVar(env, ctx, argT.s)
-        arg = (av ~= nil) and av or parseLiteral(argT.s)
-        np2 = np + 1
+      local args, np2 = {}, np
+      while toks[np2] do
+        local t = toks[np2]
+        if t.k == "val" then
+          local av = getVar(env, ctx, t.s)
+          args[#args+1] = (av ~= nil) and av or parseLiteral(t.s)
+          np2 = np2 + 1
+        elseif t.k == "word" and t.s == "v" and toks[np2 + 1]
+               and toks[np2 + 1].k == "val" then
+          local av = getVar(env, ctx, toks[np2 + 1].s)
+          args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np2 + 1].s)
+          np2 = np2 + 2
+        else break end
       end
-      return callFunction(env, ctx, nm, { arg }), np2
+      return callFunction(env, ctx, nm, args), np2
     end
     return VOID, pos
   end
-  if word == "void" then return VOID, pos end
+  if word == "void" or word == "?" then return VOID, pos end
   if word == "true" then return VBool(true), pos end
   if word == "false" then return VBool(false), pos end
   if word == "vt" then return VVt({}), pos end
@@ -609,12 +748,41 @@ local function readWordTerm(env, ctx, word, toks, pos)
     if word == "on" then return ctx and ctx.op and VText(ctx.op) or VOID, pos end
     return VOID, pos -- vn/tn вне контекста чтения
   end
-  if word == "l" or word:sub(1, 2) == "l." then
+  if word == "l" or word == "l.name" then
     return VText((ctx and ctx.libName) or env.name), pos
+  end
+  if word == "l.v" or word == "l.tab" then
+    local key, np = peekVal()
+    if not key then return VOID, pos end
+    if word == "l.v" then
+      local v = ctx and ctx.locals and ctx.locals[key]
+      return (v ~= nil) and v or VOID, np
+    end
+    local list = ctx and ctx.localTabs and ctx.localTabs[key]
+    if list then return VTab(copyList(list)), np end
+    return VOID, np
   end
   if word == "b" then
     if ctx and ctx.declBlock then return VBlkRef(ctx.declBlock), pos end
     return VOID, pos
+  end
+  if word == "v" or word == "variable" then
+    local nm, np = peekVal()
+    if nm then
+      local v = getVar(env, ctx, nm)
+      return (v ~= nil) and v or VOID, np
+    end
+    return VOID, pos
+  end
+  if env.types[word] or hostTypes[word] then
+    local args, np = {}, pos
+    while toks[np] and toks[np].k == "val" do
+      local av = getVar(env, ctx, toks[np].s)
+      args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np].s)
+      np = np + 1
+    end
+    local inst = instantiateType(env, ctx, word, args)
+    if inst then return inst, np end
   end
   local prefix, suffix = word:match("^(.-)%.(v)$")
   if not prefix then prefix, suffix = word:match("^(.-)%.(tab)$") end
@@ -650,8 +818,25 @@ local function readWordTerm(env, ctx, word, toks, pos)
     if not nm then return VOID, pos end
     if word == "tab" then
       local list = getTable(env, ctx, nm)
-      if list then return VTab(copyList(list)), np end
-      return VOID, np
+      local t2 = toks[np]
+      if t2 and t2.k == "op" and t2.s == "^" then
+        local nt = toks[np + 1]
+        local idx, np2 = nil, np + 1
+        if nt and nt.k == "val" then
+          idx = tonumber_str(nt.s) or tonumber(nt.s); np2 = np + 2
+        elseif nt and nt.k == "word" and nt.s == "v" and toks[np + 2]
+               and toks[np + 2].k == "val" then
+          local iv = getVar(env, ctx, toks[np + 2].s)
+          idx = iv and tonumber_str(valToStr(iv)) or nil
+          np2 = np + 3
+        end
+        if idx then
+          local e = list and list[idx] or nil
+          return (e ~= nil) and e or VOID, np2
+        end
+      end
+      if list then return VNum(tabMax(list)), np end -- tab|имя| без индекса — длина
+      return VNum(0), np
     elseif word == "tl" then
       return VTabRef(nm), np
     elseif word == "vl" then
@@ -662,6 +847,29 @@ local function readWordTerm(env, ctx, word, toks, pos)
     else
       return VBlkRef(nm), np
     end
+  end
+  local dn, dfn = word:match("^(%w+)%.(%w+)$")
+  if dn == "function" then
+    dfn = word:match("^function%.(%w+)$"); dn = nil
+  elseif dfn and (dfn == "v" or dfn == "tab" or dfn == "name") then
+    dfn = nil -- блок.v|...|, блок.tab|...|, l.name — не вызовы
+  end
+  if dfn then
+    local args, np = {}, pos
+    while toks[np] do
+      local t = toks[np]
+      if t.k == "val" then
+        local av = getVar(env, ctx, t.s)
+        args[#args+1] = (av ~= nil) and av or parseLiteral(t.s)
+        np = np + 1
+      elseif t.k == "word" and t.s == "v" and toks[np + 1]
+             and toks[np + 1].k == "val" then
+        local av = getVar(env, ctx, toks[np + 1].s)
+        args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np + 1].s)
+        np = np + 2
+      else break end
+    end
+    return callFunction(env, ctx, dfn, args), np
   end
   local n = tonumber_str(word)
   if n then return VNum(n), pos end
@@ -754,7 +962,8 @@ function callCustomOp(env, ctx, name, a, b)
   local body = env.ops[name]
   if body then
     local nctx = { locals = { arg1 = a, arg2 = b }, op = name,
-                   libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock }
+                   libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock,
+                   localTabs = { arg = { a, b } } }
     execNodes(body, env, nctx)
     if I.signal and I.signal.type == "return" then
       local v = I.signal.value
@@ -789,8 +998,13 @@ function callFunction(env, ctx, name, args)
   local nctx = { locals = {}, func = name, declBlock = f.declBlock,
                  libName = f.lib }
   if args and #args > 0 then
+    local alist = {}
+    for i2, a in ipairs(args) do
+      alist[i2] = a
+      nctx.locals["arg" .. i2] = a
+    end
     if #args == 1 then nctx.locals["arg"] = args[1] end
-    for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
+    nctx.localTabs = { arg = alist } -- tab|arg|^|1|, ^|2|... (канон)
   end
   execNodes(f.body, fenv, nctx)
   if I.signal and I.signal.type == "return" then
@@ -816,7 +1030,7 @@ local function collectTypeFields(body)
   return fields
 end
 
-local function instantiateType(env, ctx, name, args)
+instantiateType = function(env, ctx, name, args)
   local def = env.types[name]
   if def then
     local map = {}
@@ -844,16 +1058,42 @@ local function pipeVal(w)
   if not w then return nil end
   return w:match("^|(.*)|$")
 end
+-- имя сущности из токена: |имя|, v|имя|, tab|имя|, tl|имя|, vt|имя|, plain
+local function refName(tok)
+  if not tok then return nil end
+  return pipeVal(tok) or tok:match("^%w+|(.*)|$") or (tok:match("^%w+$") and tok) or nil
+end
 
 local function afterKeyword(text, kw)
   return trim(text:sub(#kw + 1))
 end
 
-local function declareFunction(env, ctx, name, body)
+local function declareFunction(env, ctx, name, body, forceLocal)
   if isReservedFor(env, "func", name) then return end
+  if name:match("^l%.") and not forceLocal then
+    local lname = name:match("^l%.cf%s*(.+)$") or name:match("^l%.(.+)$")
+    if lname then
+      ctx.localFuncs = ctx.localFuncs or {}
+      if ctx.localFuncs[lname] == nil then
+        ctx.localFuncs[lname] = { body = body, declBlock = ctx and ctx.declBlock,
+                                  lib = ctx and ctx.libName }
+      end
+    end
+    return
+  end
   local blk = name:match("^(%w+)%.")
-  env.funcs[name] = { body = body, declBlock = blk or ctx and ctx.declBlock,
-                      lib = ctx and ctx.libName }
+  if forceLocal then
+    ctx.localFuncs = ctx.localFuncs or {}
+    if ctx.localFuncs[name] == nil then
+      ctx.localFuncs[name] = { body = body, declBlock = ctx and ctx.declBlock,
+                               lib = ctx and ctx.libName }
+    end
+    return
+  end
+  if env.funcs[name] == nil then
+    env.funcs[name] = { body = body, declBlock = blk or ctx and ctx.declBlock,
+                        lib = ctx and ctx.libName }
+  end
 end
 
 local function execNode(node, env, ctx)
@@ -914,7 +1154,7 @@ local function execNode(node, env, ctx)
       I.skipCount = 0 -- незавершённый skip поглощается циклом
     elseif op == "cf" then
       local name = pipeVal(splitArgs(afterKeyword(node.text, "cf"))[1])
-      if name then declareFunction(env, ctx, name, node.body) end
+      if name then declareFunction(env, ctx, name, node.body, node.llocal) end
     elseif op == "fft" then
       local ws = splitArgs(afterKeyword(node.text, "fft"))
       local name = pipeVal(ws[1])
@@ -925,7 +1165,7 @@ local function execNode(node, env, ctx)
         local errs = {}
         local cmds = splitCommands(text, 1, errs)
         local body = buildAST(cmds, 1, false, errs)
-        declareFunction(env, ctx, name, body)
+        declareFunction(env, ctx, name, body, node.llocal)
       end
     elseif op == "block" then
       local name = pipeVal(splitArgs(afterKeyword(node.text, "block"))[1])
@@ -936,17 +1176,24 @@ local function execNode(node, env, ctx)
         nctx.inBlockDecl = name
         nctx.declBlock = name
         for _, n2 in ipairs(node.body) do
-          if n2.kind == "cmd" then execNode(n2, env, nctx)
-          elseif n2.kind == "blk" and (n2.op == "cf" or n2.op == "fft") then
+          if n2.kind == "cmd" then
+            local h = (firstWord(n2.text) or ""):match("^([^>]+)") or ""
+            local lb = h:match("^l%.(%w+)$") or h
+            -- внутри блока только объявления: cv, ct (код не выполняется)
+            if lb == "cv" or lb == "ct" then execNode(n2, env, nctx) end
+          elseif n2.kind == "blk"
+                 and (n2.op == "cf" or n2.op == "fft" or n2.op == "cty"
+                      or n2.op == "createType" or n2.op == "co"
+                      or n2.op == "createOperation") then
             execNode(n2, env, nctx)
           end
           -- код и вложенные block внутри блока не выполняются
         end
       end
-    elseif op == "createType" or op == "createOperation" or op == "co" then
+    elseif op == "createType" or op == "cty" or op == "createOperation" or op == "co" then
       local name = pipeVal(splitArgs(afterKeyword(node.text, op))[1])
       if name then
-        if op == "createType" then
+        if op == "createType" or op == "cty" then
           if not isReservedFor(env, "type", name) then
             env.types[name] = { body = node.body, fields = collectTypeFields(node.body) }
           end
@@ -966,12 +1213,24 @@ local function execNode(node, env, ctx)
   -- обычная команда
   local text = node.text
   local head = (firstWord(text) or ""):match("^([^>]+)") or ""
+  local lbare = head:match("^l%.(%w+)$")
+  if lbare == "cv" or lbare == "ct" then
+    text = lbare .. " |l." .. text:sub(#head + 3)
+    head = lbare
+  end
   I.currentCmd = head
 
   if head == "cv" then
     local rest = afterKeyword(text, "cv")
     local nameTok, r = nextTokStr(rest)
     local name = pipeVal(nameTok)
+    if not name and nameTok then
+      local vn = nameTok:match("^v|(.*)|$")
+      if vn then
+        local nv = getVar(env, ctx, vn)
+        name = nv and valToStr(nv) or nil
+      end
+    end
     if name then
       r = trim(r or "")
       local v = VOID
@@ -1000,6 +1259,17 @@ local function execNode(node, env, ctx)
     local target, expr = text:match("^set>v|([^|]+)|%s*=%s*(.*)$")
     if target and expr ~= nil then
       setVar(env, ctx, target, evalExprStr(env, ctx, expr))
+    else
+      local kind, name, expr2 = text:match("^set%s+|(%w+)|%s+([^=]+)%s*=%s*(.+)$")
+      if kind == "variable" and name and expr2 then
+        name = trim(name)
+        local vn = name:match("^v|(.*)|$")
+        if vn then
+          local nv = getVar(env, ctx, vn)
+          name = nv and valToStr(nv) or vn
+        end
+        if name ~= "" then setVar(env, ctx, name, evalExprStr(env, ctx, expr2)) end
+      end
     end
   elseif head == "variable.get" then
     local dest = text:match("^variable.get>v|([^|]+)|")
@@ -1011,9 +1281,64 @@ local function execNode(node, env, ctx)
     end
   elseif head == "variable.control" then
     local ws = splitArgs(afterKeyword(text, "variable.control"))
-    local orig, twin = pipeVal(ws[1]), pipeVal(ws[2])
+    local orig, twin = refName(ws[1]), refName(ws[2])
     if orig and twin and orig ~= "b" and not orig:find("%.") then
       env.twins[twin] = resolveTwin(env, orig)
+    end
+  elseif head == "table.control" then
+    local ws = splitArgs(afterKeyword(text, "table.control"))
+    local orig, twin = refName(ws[1]), refName(ws[2])
+    if orig and twin and orig ~= "b" and not orig:find("%.") then
+      env.twins[twin] = resolveTwin(env, orig)
+    end
+  elseif head == "transform" then
+    local dest = text:match("^transform>v|([^|]+)|")
+    local rest = text:match("^transform>v|[^|]+|%s*(.+)$")
+    if dest and rest then
+      local ws = splitArgs(rest)
+      local v = evalSingle(env, ctx, ws[1] or "")
+      local ty = pipeVal(ws[2]) or ""
+      local out = VOID
+      if ty == "number" then
+        if v.t == "void" then out = VNum(0)
+        elseif v.t == "number" then out = v
+        elseif v.t == "bool" then out = VNum(v.v and 1 or 0)
+        else
+          local n = tonumber_str(valToStr(v)) or tonumber(valToStr(v))
+          out = VNum(n or 0)
+        end
+      elseif ty == "bool" then
+        if v.t == "void" then out = VBool(false)
+        elseif v.t == "bool" then out = v
+        elseif v.t == "number" then out = VBool(v.v ~= 0)
+        else out = VBool(valToStr(v) == "true") end
+      elseif ty == "symbol" then
+        if v.t == "void" then out = VSym(" ")
+        else
+          local str = valToStr(v)
+          out = VSym(#str > 0 and str:sub(1, utf8len(str)) or " ")
+        end
+      elseif ty == "text" then
+        if v.t == "void" then out = VText(" ") else out = VText(valToStr(v)) end
+      end
+      declareVar(env, ctx, dest, out)
+    end
+  elseif head == "type" then
+    local dest = text:match("^type>v|([^|]+)|")
+    local rest = text:match("^type>v|[^|]+|%s*(.+)$")
+    if dest and rest then
+      local v = evalExprStr(env, ctx, rest)
+      declareVar(env, ctx, dest, VText(v and v.t or "void"))
+    end
+  elseif head == "table.addVariable" or head == "table.setVariable" then
+    local ws = splitArgs(afterKeyword(text, head))
+    local nm = refName(ws[1])
+    local obj = nm and getVar(env, ctx, nm)
+    if obj and obj.t == "vt" and ws[2] then
+      local key = pipeVal(ws[2]) or valToStr(evalSingle(env, ctx, ws[2]))
+      if key and key ~= "" and ws[3] then
+        obj.v[key] = evalSingle(env, ctx, ws[3])
+      end
     end
   elseif head == "ct" then
     local rest = afterKeyword(text, "ct")
@@ -1052,14 +1377,45 @@ local function execNode(node, env, ctx)
         return
       end
       local list = getTable(env, ctx, name)
-      if list then list[#list+1] = v end
+      if list then
+        if v and v.t == "tl" then
+          local inner = getTable(env, ctx, v.v)
+          v = inner and VTab(copyList(inner)) or VOID
+        end
+        list[#list+1] = v
+      end
+    end
+  elseif head == "tableToText" then
+    local dest = text:match("^tableToText>v|([^|]+)|")
+    local rest = trim(text:match("^tableToText>v|[^|]+|%s*(.+)$") or "")
+    local nm = refName(splitArgs(rest)[1])
+    local list = nm and getTable(env, ctx, nm)
+    if dest then
+      declareVar(env, ctx, dest, VText(list and serializeList(list) or ""))
+    end
+  elseif head == "textToTable" then
+    local dest = text:match("^textToTable>tab|([^|]+)|")
+    local rest = trim(text:match("^textToTable>tab|[^|]+|%s*(.+)$") or "")
+    local src
+    local tok = splitArgs(rest)[1]
+    local vn = tok and tok:match("^v|(.*)|$")
+    if vn then
+      local sv = getVar(env, ctx, vn)
+      src = sv and valToStr(sv) or ""
+    else
+      src = pipeVal(tok) or ""
+    end
+    if dest then
+      local list = parseTransport(src)
+      env.tabs[dest] = list
+      if ctx and ctx.localTabs then ctx.localTabs[dest] = nil end
     end
   elseif head == "table.del" then
     local ws = splitArgs(afterKeyword(text, "table.del"))
     local name, idxT = pipeVal(ws[1]), ws[2]
     local list = name and getTable(env, ctx, name)
     local idx = idxT and tonumber_str(valToStr(evalSingle(env, ctx, idxT)))
-    if list and idx then table.remove(list, idx) end
+    if list and idx then list[idx] = nil end -- дыра: индексы не сдвигаются
   elseif head == "table.free" then
     local ws = splitArgs(afterKeyword(text, "table.free"))
     local name, idxT = pipeVal(ws[1]), ws[2]
@@ -1072,10 +1428,12 @@ local function execNode(node, env, ctx)
     local list = name and getTable(env, ctx, name)
     if list then
       local out = {}
-      for _, e in ipairs(list) do
-        if not (e and e.t == "void") then out[#out+1] = e end
+      local maxI = tabMax(list)
+      for i = 1, maxI do
+        local e = list[i]
+        if e ~= nil and not (e.t == "void") then out[#out+1] = e end
       end
-      for i = 1, #list do list[i] = nil end
+      for i = 1, maxI do list[i] = nil end
       for i, e in ipairs(out) do list[i] = e end
     end
   elseif head == "table.get" then
@@ -1114,9 +1472,24 @@ local function execNode(node, env, ctx)
   elseif head == "function.call" then
     local ws = splitArgs(afterKeyword(text, "function.call"))
     local name = pipeVal(ws[1])
+    if not name and ws[1] then
+      local vn = ws[1]:match("^v|(.*)|$")
+      if vn then
+        local fv = getVar(env, ctx, vn)
+        name = fv and ((fv.t == "fl" and fv.v) or valToStr(fv)) or vn
+      end
+    end
     if name then
       local args = {}
-      if ws[2] then args[1] = evalSingle(env, ctx, ws[2]) end
+      for i = 2, #ws do
+        local pv = pipeVal(ws[i])
+        if pv then
+          local v = getVar(env, ctx, pv)
+          args[#args+1] = (v ~= nil) and v or parseLiteral(pv)
+        else
+          args[#args+1] = evalSingle(env, ctx, ws[i])
+        end
+      end
       callFunction(env, ctx, name, args)
     end
   elseif head == "function.get" then
@@ -1128,12 +1501,13 @@ local function execNode(node, env, ctx)
     local rest = afterKeyword(text, "write")
     if rest ~= "" then
       local v = evalExprStr(env, ctx, rest)
-      emit(valToStr(v))
+      if v.t == "void" then emit(" ") -- write ?; выводит пробел
+      else emit(valToStr(v)) end
     end
   elseif head == "get" then
     local target = text:match("^get>v|([^|]+)|")
     if target then
-      local line = ioReader and ioReader() or io.read("l")
+      local line = ioReader and ioReader() or nil
       if line == nil then declareVar(env, ctx, target, VOID)
       else declareVar(env, ctx, target, VText(line)) end
     end
@@ -1154,11 +1528,19 @@ local function execNode(node, env, ctx)
         env.vars[name] = nil
         if ctx and ctx.locals then ctx.locals[name] = nil end
       end
-    elseif kind == "tl" then env.tabs[name] = nil
+    elseif kind == "tl" then
+      name = resolveTwin(env, name)
+      for tw, o in pairs(env.twins) do
+        if o == name then env.twins[tw] = nil end
+      end
+      env.tabs[name] = nil
+      if ctx and ctx.localTabs then ctx.localTabs[name] = nil end
     elseif kind == "fl" then env.funcs[name] = nil
     elseif kind == "bl" then
       -- bl|b| — базовая сущность: молча игнорируется
       if name ~= "b" then env.blocks[name] = nil end
+    elseif kind == "tyl" then env.types[name] = nil
+    elseif kind == "ol" then env.ops[name] = nil
     end
   elseif head == "return" then
     if ctx and (ctx.func or ctx.op) then
@@ -1180,16 +1562,23 @@ local function execNode(node, env, ctx)
     local v = rest ~= "" and evalExprStr(env, ctx, rest) or VOID
     I.signal = { type = "stop", value = v }
   else
-    -- прямой вызов функции по имени: greet |a| |b|;
+    -- вызов функции: имя |a|, |b|; | function.имя |a|; | блок.имя |a|;
     -- один аргумент -> arg и arg1, несколько -> arg1..argN
     -- (поиск также в изолированных библиотеках: вызов разрешён)
+    local fname = head
+    local dotblk, dotfn = head:match("^(%w+)%.(%w+)$")
+    if dotblk == "function" then
+      fname = dotfn -- function.имя — вызов при конфликте с командой
+    elseif dotblk and not env.funcs[head] then
+      fname = dotfn -- блок.имя — функция блока (она же глобальна)
+    end
     local fenv = env
-    if not env.funcs[head] then
+    if not env.funcs[fname] then
       for _, lenv in pairs(I.libs) do
-        if lenv.funcs[head] then fenv = lenv; break end
+        if lenv.funcs[fname] then fenv = lenv; break end
       end
     end
-    if fenv.funcs[head] then
+    if fenv.funcs[fname] then
       local args = {}
       local rest = afterKeyword(text, head)
       if rest ~= "" then
@@ -1201,7 +1590,7 @@ local function execNode(node, env, ctx)
           end
         end
       end
-      callFunction(fenv, ctx, head, args)
+      callFunction(fenv, ctx, fname, args)
     end
     -- иначе — закон несуществующей команды: уже отдана hook
   end
@@ -1280,7 +1669,7 @@ function minus.errors(src)
   local errs = {}
   local kind, name, body = extractProgram(src)
   if kind == "unterminated" then
-    errs[#errs+1] = { line = 1, message = "_MINUS не закрыт _END_" }
+    errs[#errs+1] = { line = 1, arg = "program", message = "_MINUS not closed by _END_" }
     return errs
   end
   if not body then body = src end
@@ -1295,7 +1684,7 @@ function minus.errors(src)
       if ch == "|" then inPipe = not inPipe end
     end
     if inPipe then
-      errs[#errs+1] = { line = c.line, message = "незакрытый пайп | в команде" }
+      errs[#errs+1] = { line = c.line, arg = firstWord(c.text) or "cmd", message = "unterminated pipe | in command" }
     end
   end
 
@@ -1313,24 +1702,24 @@ function minus.errors(src)
         if head == "cv" or head == "ct" then
           local nm = nameOf(head, node.text)
           if nm == "b" then
-            errs[#errs+1] = { line = node.line, message =
-              "нельзя создать базовую сущность: " .. head .. " |b|" }
+            errs[#errs+1] = { line = node.line, arg = head, message =
+              "cannot create base entity: " .. head .. " |b|" }
           elseif BUILTIN[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "переопределение встроенной команды: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = head, message =
+              "redefinition of builtin command: " .. nm }
           elseif minus.commands[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "имя зарезервировано хостом: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = head, message =
+              "name reserved by host: " .. nm }
           end
         elseif head == "cf" then
           -- cf на верхнем уровне не бывает cmd-узлом (только blk)
         elseif head == "return" and not inFunc then
-          errs[#errs+1] = { line = node.line, message = "return только в функциях" }
+          errs[#errs+1] = { line = node.line, arg = head, message = "return only inside functions" }
         elseif head == "delete" then
           local kind2, nm = (splitArgs(node.text)[2] or ""):match("^(%w+)|(.*)|$")
           if kind2 == "bl" and nm == "b" then
-            errs[#errs+1] = { line = node.line, message =
-              "базовая сущность не удаляется: delete bl|b|" }
+            errs[#errs+1] = { line = node.line, arg = head, message =
+              "base entity cannot be deleted: delete bl|b|" }
           end
         end
       else
@@ -1338,13 +1727,13 @@ function minus.errors(src)
         if op == "block" then
           local nm = nameOf("block", node.text)
           if inBlock then
-            errs[#errs+1] = { line = node.line, message = "блоки не вкладываются" }
+            errs[#errs+1] = { line = node.line, arg = op, message = "blocks cannot be nested" }
           end
           if nm == "b" then
-            errs[#errs+1] = { line = node.line, message = "нельзя создать блок b: он существует" }
+            errs[#errs+1] = { line = node.line, arg = op, message = "cannot create block b: it exists" }
           elseif minus.blocks[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "имя блока зарезервировано хостом: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = op, message =
+              "block name reserved by host: " .. nm }
           end
           if not (inBlock or false) then
             walk(node.body, inFunc, true, depth + 1)
@@ -1352,25 +1741,25 @@ function minus.errors(src)
         elseif op == "cf" then
           local nm = nameOf("cf", node.text)
           if BUILTIN[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "переопределение встроенной команды: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = head, message =
+              "redefinition of builtin command: " .. nm }
           elseif minus.functions[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "имя функции зарезервировано хостом: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = op, message =
+              "function name reserved by host: " .. nm }
           end
           walk(node.body, true, inBlock, depth + 1)
-        elseif op == "createType" then
-          local nm = nameOf("createType", node.text)
+        elseif op == "createType" or op == "cty" then
+          local nm = nameOf(op, node.text)
           if minus.types[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "имя типа зарезервировано хостом: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = op, message =
+              "type name reserved by host: " .. nm }
           end
           walk(node.body, true, inBlock, depth + 1)
         elseif op == "co" or op == "createOperation" then
           local nm = nameOf(op, node.text)
           if minus.operations[nm] then
-            errs[#errs+1] = { line = node.line, message =
-              "имя операции зарезервировано хостом: " .. nm }
+            errs[#errs+1] = { line = node.line, arg = op, message =
+              "operation name reserved by host: " .. nm }
           end
           walk(node.body, true, inBlock, depth + 1)
         else
@@ -1381,7 +1770,12 @@ function minus.errors(src)
     end
   end
   walk(ast, false, false, 0)
-  return errs
+  local out = {}
+  for _, e in ipairs(errs) do
+    out[#out+1] = "Error on line " .. tostring(e.line or 0)
+      .. " in argument " .. tostring(e.arg or "?") .. ": " .. tostring(e.message)
+  end
+  return out
 end
 
 -- ===========================================================================
@@ -1390,6 +1784,10 @@ end
 
 function minus.setInfinityLimit(n)
   minus.infinityLimit = n
+end
+
+function minus.manual(b)
+  minus._manual = b and true or false
 end
 
 function minus.set(code)
@@ -1471,6 +1869,117 @@ function minus.link(ref)
   return ref.v -- text/number/bool/symbol — исходное значение Lua
 end
 
+-- интроспекция 6x2: реестры и их очистка (значения — в хост-представлении)
+local function toHost(v)
+  if v == nil or v.t == "void" then return nil end
+  if v.t == "table" then
+    local out = {}
+    for i = 1, #v.v do out[i] = toHost(v.v[i]) end
+    return out
+  end
+  if v.t == "vt" then
+    local out = {}
+    for k, e in pairs(v.v) do out[k] = toHost(e) end
+    return out
+  end
+  return v.v
+end
+
+local function currentEnv()
+  return I.env or newEnv("program", "PROGRAM")
+end
+
+function minus.getVariables()
+  local out = {}
+  for k, v in pairs(currentEnv().vars) do out[k] = toHost(v) end
+  return out
+end
+
+function minus.getTables()
+  local out = {}
+  for k, list in pairs(currentEnv().tabs) do
+    out[k] = toHost(VTab(copyList(list)))
+  end
+  return out
+end
+
+function minus.getFunctions()
+  local out = {}
+  for k, f in pairs(currentEnv().funcs) do
+    out[k] = { declBlock = f.declBlock, lib = f.lib }
+  end
+  return out
+end
+
+function minus.getBlocks()
+  local out = {}
+  for k, B in pairs(currentEnv().blocks) do
+    local bv, bt = {}, {}
+    for vk, vv in pairs(B.vars) do bv[vk] = toHost(vv) end
+    for tk, tl2 in pairs(B.tabs) do bt[tk] = toHost(VTab(copyList(tl2))) end
+    out[k] = { vars = bv, tabs = bt }
+  end
+  return out
+end
+
+function minus.getTypes()
+  local out = {}
+  for k, t in pairs(currentEnv().types) do out[k] = { fields = t.fields } end
+  return out
+end
+
+function minus.getOperations()
+  local out = {}
+  for k in pairs(currentEnv().ops) do out[k] = true end
+  return out
+end
+
+function minus.deleteVariables()
+  local env = currentEnv()
+  local n = 0
+  for k in pairs(env.vars) do env.vars[k] = nil; n = n + 1 end
+  return n
+end
+
+function minus.deleteTables()
+  local env = currentEnv()
+  local n = 0
+  for k in pairs(env.tabs) do env.tabs[k] = nil; n = n + 1 end
+  return n
+end
+
+function minus.deleteFunctions()
+  local env = currentEnv()
+  local n = 0
+  for k in pairs(env.funcs) do env.funcs[k] = nil; n = n + 1 end
+  return n
+end
+
+function minus.deleteBlocks()
+  local env = currentEnv()
+  local n = 0
+  for k in pairs(env.blocks) do env.blocks[k] = nil; n = n + 1 end
+  return n
+end
+
+function minus.deleteTypes()
+  local env = currentEnv()
+  local n = 0
+  for k in pairs(env.types) do env.types[k] = nil; n = n + 1 end
+  return n
+end
+
+function minus.deleteOperations()
+  local env = currentEnv()
+  local n = 0
+  for k in pairs(env.ops) do env.ops[k] = nil; n = n + 1 end
+  return n
+end
+
+function minus.getCode()
+  return minus._stored
+end
+
 -- перехват вывода для тестов/встраивания
 function minus.setWriter(fn)
   _G._minusWriter = fn
@@ -1489,6 +1998,8 @@ if arg and arg[0] and arg[0]:match("minus%.lua$") and arg[1] then
   local src = f:read("a")
   f:close()
   minus.baseDir = arg[1]:match("(.-)[^/\\]+$") or ""
+  minus.setWriter(function(str) io.write(str) end)
+  minus.setReader(function() return io.read("l") end)
   local res = minus.start(src)
   if res and res.error then
     io.stderr:write("minus: ошибка: " .. res.error .. "\n")
