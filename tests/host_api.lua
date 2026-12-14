@@ -17,10 +17,13 @@ local function run(src)
   return r, output()
 end
 
--- 1. minusOperation: приоритет ниже co, работает из хоста
-minus.minusOperation("hostMax", function(a, b)
-  return (a.v or 0) >= (b.v or 0) and a or b
-end)
+-- 1. minusOperation(one, op, two): приоритет ниже co, работает из хоста
+minus.minusOperation = function(one, op, two)
+  if op == "hostMax" then
+    return ((one.v or 0) >= (two.v or 0)) and one or two
+  end
+  return nil
+end
 local r, o = run([[
 _MINUS PROGRAM hostapi1
     cv |m| = |3| _hostMax_ |9|;
@@ -41,10 +44,13 @@ _END_
 ]])
 check("co выше minusOperation", o == "3")
 
--- 2. minusType: создание значения хост-типа
-minus.minusType("hostPoint", function(args)
-  return { x = args[1] or 0, y = args[2] or 0 }
-end)
+-- 2. minusType(type, arg): type = {блок, имя_типа}
+minus.minusType = function(tinfo, arg)
+  if tinfo[2] == "hostPoint" then
+    return { x = arg[1] or 0, y = arg[2] or 0 }
+  end
+  return nil
+end
 r, o = run([[
 _MINUS PROGRAM hostapi3
     cv |p| = hostPoint |4| |5|;
@@ -66,8 +72,8 @@ _END_
 ]])
 check("createType выше minusType", o == "99")
 
--- 3. Резервирование: cv с зарезервированным именем игнорируется
-minus.commands["locked"] = true
+-- 3. Резервирование (массивы строк): cv с зарезервированным именем игнорируется
+minus.commands = { "locked" }
 r, o = run([[
 _MINUS PROGRAM hostapi5
     cv |locked| = |1|;
@@ -75,7 +81,7 @@ _MINUS PROGRAM hostapi5
 _END_
 ]])
 check("резерв команды (молча)", o == "locked")
-minus.commands["locked"] = nil
+minus.commands = {}
 
 -- 4. minus.errors: статическая проверка без выполнения
 local errs = minus.errors([[
@@ -107,10 +113,10 @@ _END_
 ]])
 check("замена маркеров", o == "a|b")
 
--- 6. minus.hook: неизвестная команда уходит хосту
+-- 6. minus.onHost: неизвестная команда уходит хосту (cmd = {блок, команда, цель})
 local hooked = nil
-minus.hook = function(cmdText, node)
-  if cmdText:find("^hostCmd") then hooked = cmdText; return true end
+minus.onHost = function(cmd, args, body)
+  if cmd[2] == "hostCmd" then hooked = cmd[2]; return true end
   return false
 end
 r, o = run([[
@@ -121,18 +127,61 @@ _END_
 ]])
 check("hook перехватил", hooked ~= nil and o == "done")
 
--- 7. minus.manual: каждая команда проходит через hook
+-- 7. minus.manual: каждая команда проходит через колбэк
 minus.manual(true)
 local seen = {}
-minus.hook = function(cmdText) seen[#seen+1] = cmdText; return false end
+minus.onHost = function(cmd) seen[#seen+1] = cmd[2]; return false end
 r, o = run([[
 _MINUS PROGRAM hostapi8
     write |x|;
 _END_
 ]])
 minus.manual(false)
-minus.hook = nil
+minus.onHost = nil
 check("manual: команды видны хосту", o == "x" and #seen >= 1)
+
+-- 7b. result записывается по ссылке возврата
+minus.onHost = function(cmd)
+  if cmd[2] == "hostGet" then return true, "hostval" end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi7b
+    hostGet>v|r|;
+    write v|r|;
+_END_
+]])
+check("host result по ссылке", o == "hostval")
+minus.onHost = nil
+
+-- 7c. неизвестная команда: приёмник получает void
+r, o = run([[
+_MINUS PROGRAM hostapi7c
+    noCmd>v|z|;
+    write v|z|;
+_END_
+]])
+check("неизвестная команда -> void", o == " ")
+
+-- 7d. команда хоста с телом (minus.endCommands): результат по ссылке
+minus.endCommands.hostBlock = true
+minus.onHost = function(cmd, args, body)
+  if cmd[2] == "hostBlock" then
+    return true, "hostblock-ok"
+  end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi7d
+    hostBlock>v|r|;
+        write |НЕ ДОЛЖНО ПЕЧАТАТЬСЯ|;
+    end;
+    write v|r|;
+_END_
+]])
+check("endCommands: тело хосту", o == "hostblock-ok")
+minus.onHost = nil
+minus.endCommands.hostBlock = nil
 
 -- 8. minus.setInfinityLimit ограничивает inf
 minus.setInfinityLimit(10)
@@ -178,7 +227,7 @@ _MINUS PROGRAM hostapi11
     stopProgram |code9|;
 _END_
 ]])
-check("stopValue хосту", r.stopValue ~= nil and tostring(r.stopValue.v) == "code9")
+check("stopValue хосту", r == "code9")
 
 -- 12. minus.setReader: ввод инжектируется хостом
 minus.setReader(function() return "injected-line" end)

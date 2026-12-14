@@ -5,7 +5,7 @@
 
 local minus = {}
 
-local I = {}
+local I = { namedSrc = {} }
 
 -- ===========================================================================
 -- API хоста (резервирование и режимы)
@@ -22,20 +22,20 @@ minus.ignoreMarker = {} -- команды, в которых #_pipe_#/#_semi_# �
 minus._manual = false   -- режим контроля: каждая команда сначала проходит hook
 minus.infinityLimit = 100000
 minus.baseDir   = ""
-minus.hook = nil        -- function(cmdText, node|nil) -> true|false
-
-local hostTypes = {}    -- name -> function(args) -> map (minusType)
-local hostOps   = {}    -- name -> function(a, b) -> value (minusOperation)
+-- Event-driven API (канон Build 2): ядро вызывает minus(cmd, args, body);
+-- хост подключает колбэки:
+--   minus.onHost         = function(cmd, args, body) -> status, result
+--                          cmd = {блок, команда, ссылка_возврата}
+--   minus.minusType      = function(type, arg) -> map; type = {блок, имя_типа}
+--   minus.minusOperation = function(one, op, two) -> значение
+minus.onHost         = nil
+minus.minusType      = nil
+minus.minusOperation = nil
 
 -- инжектируемые хуком ввода-вывода и загрузки библиотек (для MinOs и тестов)
 local ioReader, libLoader = nil, nil
 function minus.setReader(fn) ioReader = fn end
 function minus.setLibraryLoader(fn) libLoader = fn end
-
--- Минус-тип от хоста: minus.minusType(name, ctor)
-function minus.minusType(name, ctor) hostTypes[name] = ctor end
--- Минус-операция от хоста: minus.minusOperation(name, fn)
-function minus.minusOperation(name, fn) hostOps[name] = fn end
 
 -- ===========================================================================
 -- Базовые сущности и встроенные команды
@@ -49,6 +49,8 @@ for _, c in ipairs({
   "return","function.call","function.get","variable.get","variable.control",
   "table.add","table.del","table.free","table.compress","table.get",
   "vn","tn","fn","tyn","on","void","true","false","vt","transform",
+  "tableToText","textToTable","table.control","table.addVariable",
+  "table.setVariable","type",
 }) do BUILTIN[c] = true end
 
 -- ===========================================================================
@@ -357,6 +359,13 @@ local function firstWord(text)
   return text:match("^([^%s|]+)")
 end
 
+-- голова команды без ссылки возврата (cmd>v|x| -> cmd) и префикса l.
+local function cmdHeadName(text)
+  local h = firstWord(text) or ""
+  h = h:match("^(.-)>") or h
+  return h:match("^l%.(%w+)$") or h
+end
+
 -- сборка тела блока из очереди: до парного end; на глубине 1;
 -- else; на глубине 1 делит тело на две ветки (только для if)
 local function collectUntil(cmds, pos, allowElse)
@@ -366,16 +375,14 @@ local function collectUntil(cmds, pos, allowElse)
   local depth = 0
   while pos <= #cmds do
     local c = cmds[pos]
-    local head = firstWord(c.text) or ""
-    local lbare = head:match("^l%.(%w+)$")
-    local effHead = (lbare and (OPENERS[lbare] or minus.endCommands[lbare])) and lbare or head
+    local head = cmdHeadName(c.text)
     if depth == 0 and head == "end" then
       return body, els, pos + 1, true
     elseif depth == 0 and allowElse and head == "else" then
       els = {}
       cur = els
     else
-      if OPENERS[effHead] or minus.endCommands[effHead] then
+      if OPENERS[head] or minus.endCommands[head] then
         depth = depth + 1
       elseif head == "end" then
         depth = depth - 1
@@ -476,15 +483,24 @@ local function getVar(env, ctx, name)
   return env.vars[name]
 end
 
+-- резерв хоста minus.commands/types/operations — массивы строк
+local function hostHas(list, name)
+  if type(list) ~= "table" then return false end
+  for _, v in ipairs(list) do
+    if v == name then return true end
+  end
+  return false
+end
+
 local function isReservedFor(env, kind, name)
   if name == "b" then return true end
   if BUILTIN[name] then return true end
-  if kind == "cmd" and minus.commands[name] then return true end
+  if kind == "cmd" and hostHas(minus.commands, name) then return true end
   if kind == "tab" and minus.tables[name] then return true end
   if kind == "func" and minus.functions[name] then return true end
   if kind == "block" and minus.blocks[name] then return true end
-  if kind == "type" and minus.types[name] then return true end
-  if kind == "op" and minus.operations[name] then return true end
+  if kind == "type" and hostHas(minus.types, name) then return true end
+  if kind == "op" and hostHas(minus.operations, name) then return true end
   return false
 end
 
@@ -776,7 +792,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
     end
     return VOID, pos
   end
-  if env.types[word] or hostTypes[word] then
+  if env.types[word] or type(minus.minusType) == "function" then
     local args, np = {}, pos
     while toks[np] and toks[np].k == "val" do
       local av = getVar(env, ctx, toks[np].s)
@@ -856,7 +872,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
   elseif dfn and (dfn == "v" or dfn == "tab" or dfn == "name") then
     dfn = nil -- блок.v|...|, блок.tab|...|, l.name — не вызовы
   end
-  if dn and dfn and (env.types[dn .. "." .. dfn] or hostTypes[dn .. "." .. dfn]) then
+  if dn and dfn and (env.types[dn .. "." .. dfn] or type(minus.minusType) == "function") then
     local args, np = {}, pos
     while toks[np] and toks[np].k == "val" do
       local av = getVar(env, ctx, toks[np].s)
@@ -1012,10 +1028,15 @@ function callCustomOp(env, ctx, name, a, b)
     end
     return VOID
   end
-  local fn = hostOps[name]
-  if fn then
-    local r = fn(a, b)
-    return r or VOID
+  if type(minus.minusOperation) == "function" then
+    local ok, r = pcall(minus.minusOperation, a, name, b)
+    if ok and r ~= nil then
+      if type(r) == "table" and r.t then return r end
+      if type(r) == "number" then return VNum(r) end
+      if type(r) == "boolean" then return VBool(r) end
+      if type(r) == "table" then return VVt(r) end
+      return VText(tostring(r))
+    end
   end
   return VOID
 end
@@ -1092,11 +1113,12 @@ instantiateType = function(env, ctx, name, args)
     I.signal = nil -- return |true|; — маркер завершения типа
     return VVt(map)
   end
-  local ctor = hostTypes[name]
-  if ctor then
-    local ok, map = pcall(ctor, args or {})
+  if type(minus.minusType) == "function" then
+    local blk, nm = name:match("^(%w+)%.(%w+)$")
+    local ok, map = pcall(minus.minusType,
+      { blk or (ctx and ctx.declBlock) or "", nm or name }, args or {})
     if ok and type(map) == "table" then return VVt(map) end
-    return VVt({})
+    return nil -- тип не опознан хостом: закон void
   end
   return nil
 end
@@ -1178,7 +1200,7 @@ local function execCmd(text, env, ctx)
         -- создание экземпляра типа: cv |x| = typename ...;
         local toks = tokenizeExpr(expr)
         local w1 = toks[1]
-        if w1 and w1.k == "word" and (env.types[w1.s] or hostTypes[w1.s]) then
+        if w1 and w1.k == "word" and (env.types[w1.s] or type(minus.minusType) == "function") then
           local args = {}
           for i2 = 2, #toks do
             if toks[i2].k == "val" then
@@ -1624,15 +1646,73 @@ local function runFor(text, body, env, ctx)
   I.skipCount = 0 -- незавершённый skip поглощается циклом
 end
 
--- хук хоста (manual — все команды; вне manual — только хост-команды)
-local function callHookFor(text, line)
-  if not minus.hook then return false end
-  local h = (firstWord(text) or ""):match("^([^>]+)") or ""
-  local lb = h:match("^l%.(%w+)$")
-  local eff = lb or h
-  local callHook = minus._manual or not BUILTIN[eff]
-  if not callHook then return false end
-  return minus.hook(text, { kind = "cmd", text = text, line = line }) == true
+-- разбор ссылки возврата из первого токена команды: cmd>v|res|
+local function parseCmdRef(text)
+  local head = nextTokStr(text)
+  local lb = head:match("^l%.(%w+)$")
+  local eff = lb or head
+  local cname, target = eff:match("^(.-)>(.+)$")
+  return cname or eff, (target and target ~= "") and target or nil
+end
+
+-- V-значение из ответа хоста
+local function toHostValue(r)
+  if r == nil then return VOID end
+  if type(r) == "table" and r.t then return r end
+  if type(r) == "number" then return VNum(r) end
+  if type(r) == "boolean" then return VBool(r) end
+  if type(r) == "table" then return VVt(r) end
+  return VText(tostring(r))
+end
+
+-- колбэк хоста для обычной команды: minus(cmd, args, body) -> status, result
+-- true  — обработано хостом (или закон void для неизвестной),
+-- false — исполняет ядро (manual, либо хост отклонил)
+local function hostCallCmd(text, env, ctx, line)
+  local cname, target = parseCmdRef(text)
+  local gate = minus._manual or not BUILTIN[cname]
+  if not gate then return false end -- встроенная вне manual: исполняет ядро
+
+  -- имя относится к ядру: пользовательская/локальная/блочная/библиотечная функция
+  local function isCoreName(n)
+    if env.funcs[n] then return true end
+    if ctx and ctx.localFuncs and ctx.localFuncs[n] then return true end
+    if n:find(".", 1, true) then return true end -- блок.функция, блок.тип
+    for _, lenv in pairs(I.libs) do
+      if lenv.funcs[n] then return true end
+    end
+    return false
+  end
+
+  local rest = select(2, nextTokStr(text))
+  local args = splitArgs(rest)
+  local cmd = { (ctx and ctx.declBlock) or "", cname, target }
+
+  if minus._manual then
+    -- режим контроля: колбэк видит каждую команду; отказ — исполняет ядро
+    if type(minus.onHost) == "function" then
+      local okc, status, result = pcall(minus, cmd, args, nil)
+      if okc and status then
+        if target then setVar(env, ctx, refName(target), toHostValue(result)) end
+        return true
+      end
+    end
+    return false
+  end
+
+  if isCoreName(cname) then return false end -- пользовательская функция: ядро
+  if type(minus.onHost) ~= "function" then
+    if target then setVar(env, ctx, refName(target), VOID) end
+    return true -- несуществующая команда: молча
+  end
+  local okc, status, result = pcall(minus, cmd, args, nil)
+  if not okc then status = nil end
+  if status then
+    if target then setVar(env, ctx, refName(target), toHostValue(result)) end
+    return true
+  end
+  if target then setVar(env, ctx, refName(target), VOID) end
+  return true -- хост отклонил: молча, приёмник получает void
 end
 
 -- конвейер: исполняет очередь команд; тела блоков не мутируются
@@ -1641,19 +1721,18 @@ function runCmds(cmds, env, ctx, declOnly)
   while pos <= #cmds do
     local c = cmds[pos]
     local text = c.text
-    local head = firstWord(text) or ""
+    local head = cmdHeadName(text)
     local llocal = false
-    local lbare = head:match("^l%.(%w+)$")
-    if lbare and (OPENERS[lbare] or minus.endCommands[lbare]) then
-      head = lbare
+    local lbare = (firstWord(text) or ""):match("^l%.(%w+)$")
+    if lbare and head == lbare and (OPENERS[lbare] or minus.endCommands[lbare]) then
       text = text:sub(3)
       llocal = true
     end
     if head == "if" then
       local body, els, npos = collectUntil(cmds, pos + 1, true)
-      if minus.hook then
-        minus.hook(c.text, { kind = "blk", op = "if", text = text, body = body,
-                             els = els, line = c.line, llocal = llocal })
+      if type(minus.onHost) == "function" then
+        local rest = select(2, nextTokStr(text))
+        pcall(minus, { (ctx and ctx.declBlock) or "", "if", nil }, splitArgs(rest), body)
       end
       local cond = evalCondStr(env, ctx, afterKeyword(text, "if"))
       local branch = truthy(cond) and body or els
@@ -1670,17 +1749,17 @@ function runCmds(cmds, env, ctx, declOnly)
       end
     elseif head == "for" then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if minus.hook then
-        minus.hook(c.text, { kind = "blk", op = "for", text = text, body = body,
-                             line = c.line, llocal = llocal })
+      if type(minus.onHost) == "function" then
+        local rest = select(2, nextTokStr(text))
+        pcall(minus, { (ctx and ctx.declBlock) or "", "for", nil }, splitArgs(rest), body)
       end
       runFor(text, body, env, ctx)
       pos = npos
     elseif head == "inf" then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if minus.hook then
-        minus.hook(c.text, { kind = "blk", op = "inf", text = text, body = body,
-                             line = c.line, llocal = llocal })
+      if type(minus.onHost) == "function" then
+        local rest = select(2, nextTokStr(text))
+        pcall(minus, { (ctx and ctx.declBlock) or "", "inf", nil }, splitArgs(rest), body)
       end
       ensureLocals(ctx)
       local count = 0
@@ -1699,9 +1778,9 @@ function runCmds(cmds, env, ctx, declOnly)
       pos = npos
     elseif OPENERS[head] then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if minus.hook then
-        minus.hook(c.text, { kind = "blk", op = head, text = text, body = body,
-                             line = c.line, llocal = llocal })
+      if type(minus.onHost) == "function" then
+        local rest = select(2, nextTokStr(text))
+        pcall(minus, { (ctx and ctx.declBlock) or "", head, nil }, splitArgs(rest), body)
       end
       if not (declOnly and head == "block") then -- вложенный block запрещён
         declareBlk(head, text, body, llocal, env, ctx)
@@ -1709,14 +1788,20 @@ function runCmds(cmds, env, ctx, declOnly)
       pos = npos
     elseif minus.endCommands[head] then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if minus.hook then
-        minus.hook(text, { kind = "blk", op = head, text = text, body = body,
-                           line = c.line, llocal = llocal })
+      local cname2, target2 = parseCmdRef(text)
+      if type(minus.onHost) == "function" then
+        local rest = select(2, nextTokStr(text))
+        local args2 = splitArgs(rest)
+        local okc, status, result =
+          pcall(minus, { (ctx and ctx.declBlock) or "", head, target2 }, args2, body)
+        if okc and status and target2 then
+          setVar(env, ctx, refName(target2), toHostValue(result))
+        end
       end
       pos = npos
     else
       if not declOnly or isDeclCmd(text) then
-        if not callHookFor(text, c.line) then
+        if not hostCallCmd(text, env, ctx, c.line) then
           execCmd(text, env, ctx)
         end
       end
@@ -1808,9 +1893,10 @@ function minus.errors(src)
     while pos <= #cmds do
       local c = cmds[pos]
       local text = c.text
-      local head = firstWord(text) or ""
-      local lbare = head:match("^l%.(%w+)$")
-      local effHead = (lbare and (OPENERS[lbare] or minus.endCommands[lbare])) and lbare or head
+      local head0 = firstWord(text) or ""
+      local head = cmdHeadName(text)
+      local lbare = head0:match("^l%.(%w+)$")
+      local effHead = head
       if head == "end" then
         errs[#errs+1] = { line = c.line, arg = "end", message = "end; without opening command" }
         pos = pos + 1
@@ -1841,13 +1927,13 @@ function minus.errors(src)
           end
         elseif effHead == "createType" or effHead == "cty" then
           local nm = nameOf(effHead, ltext)
-          if minus.types[nm] then
+          if hostHas(minus.types, nm) then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "type name reserved by host: " .. nm }
           end
         elseif effHead == "co" or effHead == "createOperation" then
           local nm = nameOf(effHead, ltext)
-          if minus.operations[nm] then
+          if hostHas(minus.operations, nm) then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "operation name reserved by host: " .. nm }
           end
@@ -1877,7 +1963,7 @@ function minus.errors(src)
           elseif BUILTIN[nm] then
             errs[#errs+1] = { line = c.line, arg = nm2, message =
               "redefinition of builtin command: " .. nm }
-          elseif minus.commands[nm] then
+          elseif hostHas(minus.commands, nm) then
             errs[#errs+1] = { line = c.line, arg = nm2, message =
               "name reserved by host: " .. nm }
           end
@@ -1921,15 +2007,32 @@ end
 
 function minus.set(code)
   minus._stored = code
+  if type(code) == "string" then
+    local kind2, name2 = extractProgram(code)
+    if name2 then I.namedSrc[name2] = code end
+  end
 end
 
+-- Lua-значение из V-значения (void -> nil)
+local function luaValue(v)
+  if v == nil or v.t == "void" then return nil end
+  if v.t == "number" or v.t == "bool" or v.t == "text" or v.t == "symbol" then
+    return v.v
+  end
+  return nil
+end
+
+-- minus.start(name): запуск по имени (minus.set) или по исходнику;
+-- возвращает значение stopProgram напрямую (или void -> nil)
 function minus.start(code)
-  local src = code or minus._stored
+  local src = (code and I.namedSrc[code]) or code or minus._stored
   if not src then return nil end
+  minus.lastError = nil
   resetState()
   local kind, name, body, line0 = extractProgram(src)
   if kind == "unterminated" then
-    return { error = "_MINUS не закрыт _END_" }
+    minus.lastError = "_MINUS not closed by _END_"
+    return nil
   end
   if not body then body = src; name = "program" end
   local errs = {}
@@ -1937,18 +2040,18 @@ function minus.start(code)
   I.env = newEnv(name or "program", (kind == "LIBRARY") and "LIBRARY" or "PROGRAM")
   if name then I.namedSrc[name] = src end
   local ok, res = pcall(runCmds, cmds, I.env, { libName = name, locals = {} })
-  local stopValue = nil
   if not ok then
-    return { name = name, output = table.concat(I.out), error = tostring(res), errors = errs }
+    minus.lastError = tostring(res)
+    return nil
   end
+  local stopValue
   if I.signal and I.signal.type == "stop" then
     stopValue = I.signal.value or VOID
     emit(valToStr(stopValue))
   end
   I.signal = nil
   if I.stopCount > 0 then I.stopCount = 0 end
-  return { name = name, output = table.concat(I.out),
-           stopValue = stopValue, errors = errs }
+  return luaValue(stopValue)
 end
 
 -- minus.link — расшифровка ссылок (доступ хоста только к чтению)
@@ -2151,10 +2254,16 @@ if arg and arg[0] and arg[0]:match("minus%.lua$") and arg[1] then
         or rf(base .. name .. ".minus") or rf(name .. ".minus")
         or rf(base .. name .. ".mlib") or rf(name .. ".mlib")
   end)
-  local res = minus.start(src)
-  if res and res.error then
-    io.stderr:write("minus: ошибка: " .. res.error .. "\n")
+  minus.start(src)
+  if minus.lastError then
+    io.stderr:write("minus: ошибка: " .. minus.lastError .. "\n")
   end
 end
 
-return minus
+-- minus как вызываемая таблица: minus(cmd, args, body) -> колбэк хоста
+return setmetatable(minus, { __call = function(self, cmd, args, body)
+  if type(minus.onHost) == "function" then
+    return minus.onHost(cmd, args, body)
+  end
+  return false
+end })
