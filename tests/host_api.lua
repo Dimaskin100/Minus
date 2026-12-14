@@ -43,6 +43,7 @@ _MINUS PROGRAM hostapi2
 _END_
 ]])
 check("co выше minusOperation", o == "3")
+minus.minusOperation = nil
 
 -- 2. minusType(type, arg): type = {блок, имя_типа}
 minus.minusType = function(tinfo, arg)
@@ -71,6 +72,7 @@ _MINUS PROGRAM hostapi4
 _END_
 ]])
 check("createType выше minusType", o == "99")
+minus.minusType = nil
 
 -- 3. Резервирование (массивы строк): cv с зарезервированным именем игнорируется
 minus.commands = { "locked" }
@@ -262,6 +264,125 @@ _END_
 ]])
 check("setLibraryLoader (вызов + глобальное слияние)", o == "memFnfrom-memory")
 minus.setLibraryLoader(nil)
+
+-- 14. minus.safeArgument: токен белого списка приходит как minus|токен|
+minus.safeArgument({ "=" })
+local gotArgs
+minus.onHost = function(cmd, args)
+  if cmd[2] == "hostEq" then gotArgs = args; return true end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi14
+    hostEq |a|, =;
+_END_
+]])
+check("safeArgument (токен защищён)", gotArgs and gotArgs[2] == "minus|=|")
+check("safeArgument (расшифровка link)",
+  gotArgs and tostring(minus.link(gotArgs[2])) == "=")
+minus.onHost = nil
+minus.safeArgument(nil)
+
+-- 15. cty возвращает произвольное значение (не только vt-поля)
+r, o = run([[
+_MINUS PROGRAM hostapi15
+    cty |double|;
+        return |arg| _+_ |arg|;
+    end;
+    cv |s| = double |ab|;
+    write v|s|;
+_END_
+]])
+check("cty возвращает значение", o == "abab")
+
+-- 16. Глобальные колбэки хоста: function minusOperation / minusType
+_G.minusOperation = function(one, op, two)
+  if op == "gmax" then return ((one.v or 0) >= (two.v or 0)) and one.v or two.v end
+  return nil
+end
+r, o = run([[
+_MINUS PROGRAM hostapi16
+    cv |m| = |3| _gmax_ |9|;
+    write v|m|;
+_END_
+]])
+check("глобальная minusOperation", o == "9")
+_G.minusOperation = nil
+
+_G.minusType = function(tinfo, arg)
+  if tinfo[2] == "gpoint" then return { gx = arg[1] or 0 } end
+  return nil
+end
+r, o = run([[
+_MINUS PROGRAM hostapi17
+    cv |p| = gpoint |5|;
+    write p.v|gx|;
+_END_
+]])
+check("глобальная minusType", o == "5")
+_G.minusType = nil
+
+-- 17. minus.set с несколькими модулями: LIBRARY + PROGRAM в одном исходнике
+minus.set([[_MINUS LIBRARY mlib
+    cv |mv| = |libv|;
+_END_
+_MINUS PROGRAM mprog
+    add |mlib|, |true|;
+    write |mv|;
+_END_
+]])
+out = {}
+minus.start("mprog")
+check("minus.set: несколько модулей", output() == "libv")
+minus._sources = nil
+
+-- 18. add: библиотека запрашивается у главного колбэка minus
+_G.minus = function(cmd, args)
+  if cmd[2] == "add" and args[1] == "hostlib" then
+    return true, [[_MINUS LIBRARY hostlib
+    cf |hfn|;
+        write |from-host|;
+    end;
+_END_]]
+  end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi18
+    add |hostlib|, |false|;
+    hfn |void|;
+_END_
+]])
+check("add через колбэк хоста", o == "from-host")
+_G.minus = nil
+
+-- 19. Приёмник >tab|...|: результат хоста дописывается в таблицу
+minus.onHost = function(cmd)
+  if cmd[2] == "hostRow" then return true, "row1" end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi19
+    hostRow>tab|rows|;
+    write tab|rows|^|1|;
+_END_
+]])
+check("приёмник >tab|", o == "row1")
+minus.onHost = nil
+
+-- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
+minus.setDepthLimit(50)
+r, o = run([[
+_MINUS PROGRAM hostapi20
+    co |rec|;
+        return |arg1| _rec_ |arg2|;
+    end;
+    cv |x| = |1| _rec_ |1|;
+    write |x|;
+_END_
+]])
+check("лимит глубины co (void, без падения)", o == " ")
+minus.setDepthLimit(5000)
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

@@ -5,7 +5,7 @@
 
 local minus = {}
 
-local I = { namedSrc = {} }
+local I = { namedSrc = {}, libSrc = {} }
 
 -- ===========================================================================
 -- API хоста (резервирование и режимы)
@@ -36,6 +36,28 @@ minus.minusOperation = nil
 local ioReader, libLoader = nil, nil
 function minus.setReader(fn) ioReader = fn end
 function minus.setLibraryLoader(fn) libLoader = fn end
+
+-- колбэки хоста: поле модуля или глобальная функция (канон Build 2):
+-- function minus(cmd, args, body), function minusType(type, arg),
+-- function minusOperation(one, op, two)
+local function getHostCb()
+  if type(minus.onHost) == "function" then return minus.onHost end
+  local g = _G.minus
+  if type(g) == "function" then return g end
+  return nil
+end
+
+local function getMinusTypeFn()
+  if type(minus.minusType) == "function" then return minus.minusType end
+  if type(_G.minusType) == "function" then return _G.minusType end
+  return nil
+end
+
+local function getMinusOpFn()
+  if type(minus.minusOperation) == "function" then return minus.minusOperation end
+  if type(_G.minusOperation) == "function" then return _G.minusOperation end
+  return nil
+end
 
 -- ===========================================================================
 -- Базовые сущности и встроенные команды
@@ -86,6 +108,8 @@ end
 -- маркеры #_pipe_#/#_semi_# заменяются здесь (кроме minus.ignoreMarker);
 -- при замене склеиваются со словами: |A #_pipe_# B| -> A|B
 local function parseLiteral(s)
+  local slit = s:match("^minus|(.*)|$")
+  if slit then return VText(slit) end -- системный литерал safeArgument
   if s == "?" then return VOID end -- литерал void
   if not (I.currentCmd and minus.ignoreMarker[I.currentCmd]) then
     s = s:gsub(" #_pipe_# ", "|"):gsub(" #pipe# ", "|")
@@ -261,7 +285,9 @@ local function extractProgram(src)
       local header = trim(src:sub(i, eol - 1))
       kind, name = header:match("^_MINUS%s+(%S+)%s+([%w_]+)$")
       if kind then
-        local send = src:find("\n_END_%s*$", eol) or src:find("\n_END_\n", eol, true)
+        -- свой _END_ модуля: строка, завершённая переводом строки, иначе конец исходника
+        -- (%s*$ один не годится: в много-модульном файле он находит последний _END_)
+        local send = src:find("\n_END_%s*\n", eol) or src:find("\n_END_%s*$", eol)
         if not send then
           -- поиск строки _END_
           send = nil
@@ -273,7 +299,7 @@ local function extractProgram(src)
           end
         end
         if send then
-          local sendEol = src:find("\n", send, true) or (#src + 1)
+          local sendEol = src:find("\n", send + 1, true) or (#src + 1)
           body = src:sub(eol + 1, send - 1)
           line0 = 1 + select(2, src:sub(1, eol):gsub("\n", ""))
           local rest = src:sub(sendEol + 1)
@@ -331,18 +357,29 @@ end
 -- запятая вне пайпов — разделитель аргументов (канон Build 2)
 local function splitArgs(text)
   local ws, cur, inPipe = {}, {}, false
+  local function push()
+    if #cur > 0 then
+      local tok = table.concat(cur)
+      -- safeArgument: токены белого списка хоста защищаются системным литералом
+      if minus._safeArgs and minus._safeArgs[tok] then
+        tok = "minus|" .. tok .. "|"
+      end
+      ws[#ws+1] = tok
+      cur = {}
+    end
+  end
   for i = 1, #text do
     local c = text:sub(i, i)
     if c == "|" then
       inPipe = not inPipe
       cur[#cur+1] = c
     elseif not inPipe and (c:match("%s") or c == ",") then
-      if #cur > 0 then ws[#ws+1] = table.concat(cur); cur = {} end
+      push()
     else
       cur[#cur+1] = c
     end
   end
-  if #cur > 0 then ws[#ws+1] = table.concat(cur) end
+  push()
   return ws
 end
 
@@ -421,6 +458,7 @@ local function resetState()
   I.libCache = {}
   I.depth = 0
   I.namedSrc = {}
+  I.libSrc = {}
 end
 
 -- вывод: хук писателя (тесты/встраивание) либо stdout + capture
@@ -792,7 +830,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
     end
     return VOID, pos
   end
-  if env.types[word] or type(minus.minusType) == "function" then
+  if env.types[word] or getMinusTypeFn() then
     local args, np = {}, pos
     while toks[np] and toks[np].k == "val" do
       local av = getVar(env, ctx, toks[np].s)
@@ -872,7 +910,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
   elseif dfn and (dfn == "v" or dfn == "tab" or dfn == "name") then
     dfn = nil -- блок.v|...|, блок.tab|...|, l.name — не вызовы
   end
-  if dn and dfn and (env.types[dn .. "." .. dfn] or type(minus.minusType) == "function") then
+  if dn and dfn and (env.types[dn .. "." .. dfn] or getMinusTypeFn()) then
     local args, np = {}, pos
     while toks[np] and toks[np].k == "val" do
       local av = getVar(env, ctx, toks[np].s)
@@ -1017,10 +1055,16 @@ end
 function callCustomOp(env, ctx, name, a, b)
   local body = env.ops[name]
   if body then
+    I.depth = (I.depth or 0) + 1
+    if I.depth > (minus.depthLimit or 5000) then
+      I.depth = I.depth - 1
+      return VOID -- превышение глубины: закон void
+    end
     local nctx = { locals = { arg1 = a, arg2 = b }, op = name,
                    libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock,
                    localTabs = { arg = { a, b } } }
     runCmds(body, env, nctx)
+    I.depth = I.depth - 1
     if I.signal and I.signal.type == "return" then
       local v = I.signal.value
       I.signal = nil
@@ -1028,8 +1072,9 @@ function callCustomOp(env, ctx, name, a, b)
     end
     return VOID
   end
-  if type(minus.minusOperation) == "function" then
-    local ok, r = pcall(minus.minusOperation, a, name, b)
+  local opfn = getMinusOpFn()
+  if opfn then
+    local ok, r = pcall(opfn, a, name, b)
     if ok and r ~= nil then
       if type(r) == "table" and r.t then return r end
       if type(r) == "number" then return VNum(r) end
@@ -1096,6 +1141,20 @@ local function collectTypeFields(body)
   return fields
 end
 
+-- V-значение из Lua-значения (для полей типов от хоста)
+local function vFromLua(x)
+  if type(x) == "number" then return VNum(x) end
+  if type(x) == "boolean" then return VBool(x) end
+  if type(x) == "string" then return VText(x) end
+  if type(x) == "table" and x.t then return x end
+  if type(x) == "table" then
+    local m = {}
+    for k, v in pairs(x) do m[k] = vFromLua(v) end
+    return VVt(m)
+  end
+  return VOID
+end
+
 instantiateType = function(env, ctx, name, args)
   local def = env.types[name]
   if def then
@@ -1110,14 +1169,27 @@ instantiateType = function(env, ctx, name, args)
       for i2, a in ipairs(args) do nctx.localTabs.arg[i2] = a end
     end
     runCmds(def.body, env, nctx)
-    I.signal = nil -- return |true|; — маркер завершения типа
+    if I.signal and I.signal.type == "return" then
+      local v = I.signal.value
+      I.signal = nil
+      if v and v.t == "bool" and v.v == true then
+        return VVt(map) -- return |true|; — маркер завершения: поля в vt
+      end
+      return v or VOID -- cty возвращает любое вычисленное значение
+    end
+    I.signal = nil
     return VVt(map)
   end
-  if type(minus.minusType) == "function" then
+  local tfn = getMinusTypeFn()
+  if tfn then
     local blk, nm = name:match("^(%w+)%.(%w+)$")
-    local ok, map = pcall(minus.minusType,
+    local ok, map = pcall(tfn,
       { blk or (ctx and ctx.declBlock) or "", nm or name }, args or {})
-    if ok and type(map) == "table" then return VVt(map) end
+    if ok and type(map) == "table" then
+      local norm = {}
+      for k, v in pairs(map) do norm[k] = vFromLua(v) end
+      return VVt(norm)
+    end
     return nil -- тип не опознан хостом: закон void
   end
   return nil
@@ -1200,7 +1272,7 @@ local function execCmd(text, env, ctx)
         -- создание экземпляра типа: cv |x| = typename ...;
         local toks = tokenizeExpr(expr)
         local w1 = toks[1]
-        if w1 and w1.k == "word" and (env.types[w1.s] or type(minus.minusType) == "function") then
+        if w1 and w1.k == "word" and (env.types[w1.s] or getMinusTypeFn()) then
           local args = {}
           for i2 = 2, #toks do
             if toks[i2].k == "val" then
@@ -1501,7 +1573,7 @@ local function execCmd(text, env, ctx)
     elseif kind == "ol" then env.ops[name] = nil
     end
   elseif head == "return" then
-    if ctx and (ctx.func or ctx.op) then
+    if ctx and (ctx.func or ctx.op or ctx.typ) then
       local rest = afterKeyword(text, "return")
       local v = rest ~= "" and evalExprStr(env, ctx, rest) or VOID
       I.signal = { type = "return", value = v }
@@ -1655,6 +1727,22 @@ local function parseCmdRef(text)
   return cname or eff, (target and target ~= "") and target or nil
 end
 
+-- запись результата по приёмнику: v|имя| — переменная, tab|tl| — таблица (append)
+local function writeReceiver(env, ctx, target, value)
+  if not target then return end
+  local kind, name = target:match("^(%w+)|(.*)|$")
+  if (kind == "tab" or kind == "tl") and name then
+    local list = getTable(env, ctx, name)
+    if not list then
+      declareTable(env, ctx, name, {})
+      list = getTable(env, ctx, name)
+    end
+    if list then list[#list+1] = value end
+    return
+  end
+  setVar(env, ctx, refName(target), value)
+end
+
 -- V-значение из ответа хоста
 local function toHostValue(r)
   if r == nil then return VOID end
@@ -1688,12 +1776,13 @@ local function hostCallCmd(text, env, ctx, line)
   local args = splitArgs(rest)
   local cmd = { (ctx and ctx.declBlock) or "", cname, target }
 
+  local cb = getHostCb()
   if minus._manual then
     -- режим контроля: колбэк видит каждую команду; отказ — исполняет ядро
-    if type(minus.onHost) == "function" then
-      local okc, status, result = pcall(minus, cmd, args, nil)
+    if cb then
+      local okc, status, result = pcall(cb, cmd, args, nil)
       if okc and status then
-        if target then setVar(env, ctx, refName(target), toHostValue(result)) end
+        writeReceiver(env, ctx, target, toHostValue(result))
         return true
       end
     end
@@ -1701,17 +1790,17 @@ local function hostCallCmd(text, env, ctx, line)
   end
 
   if isCoreName(cname) then return false end -- пользовательская функция: ядро
-  if type(minus.onHost) ~= "function" then
-    if target then setVar(env, ctx, refName(target), VOID) end
+  if not cb then
+    if target then writeReceiver(env, ctx, target, VOID) end
     return true -- несуществующая команда: молча
   end
-  local okc, status, result = pcall(minus, cmd, args, nil)
+  local okc, status, result = pcall(cb, cmd, args, nil)
   if not okc then status = nil end
   if status then
-    if target then setVar(env, ctx, refName(target), toHostValue(result)) end
+    writeReceiver(env, ctx, target, toHostValue(result))
     return true
   end
-  if target then setVar(env, ctx, refName(target), VOID) end
+  if target then writeReceiver(env, ctx, target, VOID) end
   return true -- хост отклонил: молча, приёмник получает void
 end
 
@@ -1730,9 +1819,10 @@ function runCmds(cmds, env, ctx, declOnly)
     end
     if head == "if" then
       local body, els, npos = collectUntil(cmds, pos + 1, true)
-      if type(minus.onHost) == "function" then
+      local cb0 = getHostCb()
+      if cb0 then
         local rest = select(2, nextTokStr(text))
-        pcall(minus, { (ctx and ctx.declBlock) or "", "if", nil }, splitArgs(rest), body)
+        pcall(cb0, { (ctx and ctx.declBlock) or "", "if", nil }, splitArgs(rest), body)
       end
       local cond = evalCondStr(env, ctx, afterKeyword(text, "if"))
       local branch = truthy(cond) and body or els
@@ -1749,17 +1839,19 @@ function runCmds(cmds, env, ctx, declOnly)
       end
     elseif head == "for" then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if type(minus.onHost) == "function" then
+      local cb0 = getHostCb()
+      if cb0 then
         local rest = select(2, nextTokStr(text))
-        pcall(minus, { (ctx and ctx.declBlock) or "", "for", nil }, splitArgs(rest), body)
+        pcall(cb0, { (ctx and ctx.declBlock) or "", "for", nil }, splitArgs(rest), body)
       end
       runFor(text, body, env, ctx)
       pos = npos
     elseif head == "inf" then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if type(minus.onHost) == "function" then
+      local cb0 = getHostCb()
+      if cb0 then
         local rest = select(2, nextTokStr(text))
-        pcall(minus, { (ctx and ctx.declBlock) or "", "inf", nil }, splitArgs(rest), body)
+        pcall(cb0, { (ctx and ctx.declBlock) or "", "inf", nil }, splitArgs(rest), body)
       end
       ensureLocals(ctx)
       local count = 0
@@ -1778,9 +1870,10 @@ function runCmds(cmds, env, ctx, declOnly)
       pos = npos
     elseif OPENERS[head] then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
-      if type(minus.onHost) == "function" then
+      local cb0 = getHostCb()
+      if cb0 then
         local rest = select(2, nextTokStr(text))
-        pcall(minus, { (ctx and ctx.declBlock) or "", head, nil }, splitArgs(rest), body)
+        pcall(cb0, { (ctx and ctx.declBlock) or "", head, nil }, splitArgs(rest), body)
       end
       if not (declOnly and head == "block") then -- вложенный block запрещён
         declareBlk(head, text, body, llocal, env, ctx)
@@ -1789,13 +1882,14 @@ function runCmds(cmds, env, ctx, declOnly)
     elseif minus.endCommands[head] then
       local body, _, npos = collectUntil(cmds, pos + 1, false)
       local cname2, target2 = parseCmdRef(text)
-      if type(minus.onHost) == "function" then
+      local cb2 = getHostCb()
+      if cb2 then
         local rest = select(2, nextTokStr(text))
         local args2 = splitArgs(rest)
         local okc, status, result =
-          pcall(minus, { (ctx and ctx.declBlock) or "", head, target2 }, args2, body)
-        if okc and status and target2 then
-          setVar(env, ctx, refName(target2), toHostValue(result))
+          pcall(cb2, { (ctx and ctx.declBlock) or "", head, target2 }, args2, body)
+        if okc and status then
+          writeReceiver(env, ctx, target2, toHostValue(result))
         end
       end
       pos = npos
@@ -1817,11 +1911,21 @@ end
 -- ===========================================================================
 
 function loadLibrary(env, ctx, name, isGlobal)
-  -- ядро не читает файлы: источник даёт только libLoader (хост); нет — тихий отказ
-  local src = libLoader and libLoader(name)
-  if not src then return end
   local cacheKey = name .. (isGlobal and "#g" or "#i")
   if I.libCache[cacheKey] then return end -- повторный add идемпотентен
+  -- ядро не читает файлы: источник — из загруженного кода, libLoader хоста
+  -- или главный колбэк minus({nil, "add", nil}, {имя, режим}); нет — тихий отказ
+  local src = I.libSrc and I.libSrc[name] or nil
+  if not src and libLoader then src = libLoader(name) end
+  if not src then
+    local cb = getHostCb()
+    if cb then
+      local okc, status, result =
+        pcall(cb, { (ctx and ctx.declBlock) or "", "add", nil }, { name, isGlobal }, nil)
+      if okc and status and type(result) == "string" then src = result end
+    end
+  end
+  if not src then return end
   local kind, lname, body, line0 = extractProgram(src)
   if not body then return end
   local errs = {}
@@ -2005,12 +2109,26 @@ function minus.setDepthLimit(n)
   minus.depthLimit = n
 end
 
+-- регистрация всех модулей исходника (LIBRARY и PROGRAM) по именам
+local function registerSource(src)
+  if type(src) ~= "string" then return end
+  local rest = src
+  for _ = 1, 100 do
+    local kind, name, body, line0, tail = extractProgram(rest)
+    if not name or kind == "unterminated" then break end
+    local moduleText = "_MINUS " .. kind .. " " .. name .. "\n" .. (body or "") .. "\n_END_\n"
+    I.namedSrc[name] = moduleText
+    if kind == "LIBRARY" then I.libSrc[name] = moduleText end
+    if not tail then break end
+    rest = tail
+  end
+end
+
 function minus.set(code)
   minus._stored = code
-  if type(code) == "string" then
-    local kind2, name2 = extractProgram(code)
-    if name2 then I.namedSrc[name2] = code end
-  end
+  minus._sources = minus._sources or {}
+  minus._sources[#minus._sources+1] = code
+  registerSource(code)
 end
 
 -- Lua-значение из V-значения (void -> nil)
@@ -2029,6 +2147,8 @@ function minus.start(code)
   if not src then return nil end
   minus.lastError = nil
   resetState()
+  for _, src0 in ipairs(minus._sources or {}) do registerSource(src0) end
+  registerSource(src)
   local kind, name, body, line0 = extractProgram(src)
   if kind == "unterminated" then
     minus.lastError = "_MINUS not closed by _END_"
