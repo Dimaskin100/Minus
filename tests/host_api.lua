@@ -23,7 +23,7 @@ minus.minusOperation("hostMax", function(a, b)
 end)
 local r, o = run([[
 _MINUS PROGRAM hostapi1
-    cv |m| = |3| hostMax |9|;
+    cv |m| = |3| _hostMax_ |9|;
     write |m|;
 _END_
 ]])
@@ -35,7 +35,7 @@ _MINUS PROGRAM hostapi2
     co |hostMax|;
         return |arg1|;
     end;
-    cv |m| = |3| hostMax |9|;
+    cv |m| = |3| _hostMax_ |9|;
     write |m|;
 _END_
 ]])
@@ -85,7 +85,7 @@ _MINUS PROGRAM bad
     end;
     delete bl|b|;
     return |1|;
-    if |1| = |1|;
+    if |1| _=_ |1|;
         write |x|;
 _END_
 ]])
@@ -140,7 +140,7 @@ r, o = run([[
 _MINUS PROGRAM hostapi9
     cv |n| = |0|;
     inf;
-        set>v|n| = |n| + |1|;
+        set>v|n| = |n| _+_ |1|;
     end;
     write |n|;
 _END_

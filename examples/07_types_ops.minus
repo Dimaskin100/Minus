@@ -11,14 +11,14 @@ _MINUS PROGRAM types_ops
     write p.v|py|;
     write | |;
     co |max|;
-        if |arg1| > |arg2|;
+        if |arg1| _>_ |arg2|;
             return |arg1|;
         end;
         return |arg2|;
     end;
-    cv |m| = |3| max |9|;
+    cv |m| = |3| _max_ |9|;
     write |m|;
     write | |;
-    cv |m2| = |12| max |5|;
+    cv |m2| = |12| _max_ |5|;
     write |m2|;
 _END_

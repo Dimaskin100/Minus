@@ -4,12 +4,12 @@ _MINUS PROGRAM void
     write |empty|;
     write |]|;
     write | |;
-    cv |joined| = |empty| + |end|;
+    cv |joined| = |empty| _+_ |end|;
     write |joined|;
     write | |;
-    cv |num| = |empty| + |0|;
+    cv |num| = |empty| _+_ |0|;
     write |num|;
     write | |;
-    cv |flag| = |empty| + |true|;
+    cv |flag| = |empty| _+_ |true|;
     write |flag|;
 _END_

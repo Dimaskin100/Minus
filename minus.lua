@@ -600,18 +600,15 @@ end
 -- Выражения
 -- ===========================================================================
 
-local BINPREC = { ["%"] = 1, ["&"] = 2, ["="] = 3, ["/="] = 3, [">"] = 3,
-                  ["<"] = 3, ["+"] = 4, ["-"] = 4, ["*"] = 5, ["/"] = 5, ["^"] = 6 }
-
--- токенизация: {k="val"|"op"|"word", s=...}
+-- токенизация: {k="val"|"op"|"word", s=...};
+-- операторы только в подчёркиваниях _имя_ (канон); голые & и % — инфикс
+-- (аргументы условий); ^ — синтаксис индексации
 local function tokenizeExpr(s)
   local toks, i, n = {}, 1, #s
   local inPipe, buf = false, nil
   local function flushBuf()
     if buf and #buf > 0 then
-      local w = table.concat(buf)
-      if BINPREC[w] then toks[#toks+1] = { k = "op", s = w }
-      else toks[#toks+1] = { k = "word", s = w } end
+      toks[#toks+1] = { k = "word", s = table.concat(buf) }
     end
     buf = nil
   end
@@ -627,16 +624,22 @@ local function tokenizeExpr(s)
       buf[#buf+1] = c
     elseif c:match("%s") or c == "," then
       flushBuf()
-    else
-      local two = s:sub(i, i + 1)
-      if two == "/=" then
-        flushBuf(); toks[#toks+1] = { k = "op", s = "/=" }; i = i + 1
-      elseif BINPREC[c] then
-        flushBuf(); toks[#toks+1] = { k = "op", s = c }
+    elseif c == "_" then
+      flushBuf()
+      local j = s:find("_", i + 1, true)
+      if j and j > i + 1 then
+        toks[#toks+1] = { k = "op", s = s:sub(i + 1, j - 1) }
+        i = j
       else
         buf = buf or {}
         buf[#buf+1] = c
       end
+    elseif c == "^" or c == "&" or c == "%" then
+      flushBuf()
+      toks[#toks+1] = { k = "op", s = c }
+    else
+      buf = buf or {}
+      buf[#buf+1] = c
     end
     i = i + 1
   end
@@ -645,9 +648,7 @@ local function tokenizeExpr(s)
   return toks
 end
 
-local function isCustomOp(env, word)
-  return env.ops[word] ~= nil or hostOps[word] ~= nil
-end
+local callCustomOp -- форвард: определён в разделе функций
 
 local function applyOp(env, op, a, b)
   if op == "+" then
@@ -683,6 +684,19 @@ local function applyOp(env, op, a, b)
     if a.t ~= b.t and not (a.t == "text" and b.t == "symbol") and
        not (a.t == "symbol" and b.t == "text") then return VBool(true) end
     return VBool(valToStr(a) ~= valToStr(b))
+  elseif op == ">=" or op == "<=" then
+    local function cmpVal2(v, other)
+      v = transformVoid(v, other)
+      if v.t == "number" then return v.v end
+      local n = tonumber_str(valToStr(v)) or tonumber(valToStr(v))
+      return n
+    end
+    local x, y = cmpVal2(a, b), cmpVal2(b, a)
+    if x == nil or y == nil then
+      local sa, sb = valToStr(transformVoid(a, b)), valToStr(transformVoid(b, a))
+      if op == ">=" then return VBool(sa >= sb) else return VBool(sa <= sb) end
+    end
+    if op == ">=" then return VBool(x >= y) else return VBool(x <= y) end
   elseif op == ">" or op == "<" then
     local function cmpVal(v, other)
       v = transformVoid(v, other)
@@ -701,7 +715,7 @@ local function applyOp(env, op, a, b)
   elseif op == "%" then
     return VBool(truthy(a) or truthy(b))
   end
-  return VOID
+  return callCustomOp(env, nil, op, a, b)
 end
 
 -- чтение по термину-слову: tab/tl/fl/vl/bl, name.v|key|, name.tab|key|,
@@ -912,31 +926,20 @@ local function parseTerm(env, ctx, toks, pos)
     return parseLiteral(t.s), pos + 1
   elseif t.k == "word" then
     return readWordTerm(env, ctx, t.s, toks, pos + 1)
-  elseif t.k == "op" and t.s == "-" then
-    local v, np = parseTerm(env, ctx, toks, pos + 1)
-    if v.t == "number" then return VNum(-v.v), np end
-    local n = tonumber_str(valToStr(v))
-    return n and VNum(-n) or VOID, np
   end
   return VOID, pos + 1
 end
 
-local function parseExpr(env, ctx, toks, pos, minPrec)
+local function parseExpr(env, ctx, toks, pos)
   local v, p = parseTerm(env, ctx, toks, pos)
   pos = p
   while true do
     local t = toks[pos]
-    if not t then break end
-    local prec
-    if t.k == "op" then prec = BINPREC[t.s]
-    elseif t.k == "word" and isCustomOp(env, t.s) then prec = 5
-    else break end
-    if not prec or prec < minPrec then break end
-    local op = t.s
+    if not t or t.k ~= "op" then break end -- строго левая ассоциативность
     pos = pos + 1
-    local rhs, np = parseExpr(env, ctx, toks, pos, prec + 1)
+    local rhs, np = parseTerm(env, ctx, toks, pos)
     pos = np
-    if t.k == "op" and t.s == "^" then
+    if t.s == "^" then
       local idx = tonumber_str(valToStr(rhs))
       local e
       if v.t == "table" and idx then
@@ -946,8 +949,6 @@ local function parseExpr(env, ctx, toks, pos, minPrec)
         e = list and list[idx] or nil
       end
       v = (e ~= nil) and e or VOID
-    elseif t.k == "word" then
-      v = callCustomOp(env, ctx, t.s, v, rhs)
     else
       v = applyOp(env, t.s, v, rhs)
     end
@@ -955,12 +956,53 @@ local function parseExpr(env, ctx, toks, pos, minPrec)
   return v, pos
 end
 
-local function evalExprStr(env, ctx, s)
+-- условие if: & и % — аргументы (И/ИЛИ), не операторы;
+-- сплит по top-level &/% вне пайпов: % делит на ИЛИ-группы, & — И внутри
+local evalExprStr -- форвард
+local function evalCondStr(env, ctx, s)
+
+  local parts, cur, inPipe = { {} }, {}, false
+  local i = 1
+  while i <= #s do
+    local three = s:sub(i, i + 2)
+    if s:sub(i, i) == "|" then
+      inPipe = not inPipe
+      cur[#cur+1] = "|"
+      i = i + 1
+    elseif not inPipe and (three == " & " or three == " % ") then
+      parts[#parts][#parts[#parts]+1] = table.concat(cur)
+      cur = {}
+      parts[#parts+1] = {}
+      if three == " % " then parts[#parts].lor = true end
+      i = i + 2
+    else
+      cur[#cur+1] = s:sub(i, i)
+      i = i + 1
+    end
+  end
+  parts[#parts][#parts[#parts]+1] = table.concat(cur)
+  local result = nil
+  for _, g in ipairs(parts) do
+    local vand = true
+    for _, e in ipairs(g) do
+      local v = evalExprStr(env, ctx, e)
+      if not truthy(v) then vand = false; break end
+    end
+    if g.lor then
+      result = (result == true) or vand
+    else
+      result = vand
+    end
+  end
+  return VBool(result == true)
+end
+
+function evalExprStr(env, ctx, s)
   local toks = tokenizeExpr(s or "")
   for _, t in ipairs(toks) do
     if t.k == "unclosed" then return VOID end
   end
-  local v = parseExpr(env, ctx, toks, 1, 1)
+  local v = parseExpr(env, ctx, toks, 1)
   return v
 end
 
@@ -1139,7 +1181,7 @@ local function execNode(node, env, ctx)
   if node.kind == "blk" then
     local op = node.op
     if op == "if" then
-      local cond = evalExprStr(env, ctx, afterKeyword(node.text, "if"))
+      local cond = evalCondStr(env, ctx, afterKeyword(node.text, "if"))
       if truthy(cond) then execNodes(node.body, env, ctx)
       elseif node.els then execNodes(node.els, env, ctx) end
     elseif op == "for" then

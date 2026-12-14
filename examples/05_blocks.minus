@@ -6,7 +6,7 @@ _MINUS PROGRAM blocks
             return b.v|value|;
         end;
         cf |bump|;
-            set>v|counter.value| = b.v|value| + |1|;
+            set>v|counter.value| = b.v|value| _+_ |1|;
             return b.v|value|;
         end;
     end;

@@ -1,11 +1,11 @@
 _MINUS PROGRAM direct_call
     cf |greet|;
-        write |Hi, | + |arg1| + |!|;
+        write |Hi, | _+_ |arg1| _+_ |!|;
         write | |;
     end;
     greet |world|;
     cf |sum3|;
-        write |arg1| + |arg2| + |arg3|;
+        write |arg1| _+_ |arg2| _+_ |arg3|;
     end;
     sum3 |1| |2| |3|;
 _END_

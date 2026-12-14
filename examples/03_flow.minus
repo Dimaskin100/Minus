@@ -7,8 +7,8 @@ _MINUS PROGRAM flow
     write |.|;
     cv |n| = |0|;
     inf;
-        set>v|n| = |n| + |1|;
-        if |n| > |3|;
+        set>v|n| = |n| _+_ |1|;
+        if |n| _>_ |3|;
             stop;
         end;
     end;

@@ -2,7 +2,7 @@ _MINUS PROGRAM regression
     ! регресс-набор раздела 13;
     cf |ifInFunc|;
         cv |acc| = |0|;
-        if |1| = |1|;
+        if |1| _=_ |1|;
             set>v|acc| = |7|;
         end;
         return v|acc|;

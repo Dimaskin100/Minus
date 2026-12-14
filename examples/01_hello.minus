@@ -3,8 +3,8 @@ _MINUS PROGRAM hello
     write | |;
     cv |x| = |2|;
     cv |y| = |3|;
-    cv |sum| = |x| + |y|;
+    cv |sum| = |x| _+_ |y|;
     write |sum|;
     write | |;
-    write |x| * |y| + |1|;
+    write |x| _*_ |y| _+_ |1|;
 _END_
