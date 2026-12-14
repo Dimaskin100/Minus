@@ -1,0 +1,27 @@
+_MINUS PROGRAM blocks
+    block |counter|;
+        cv |value| = |10|;
+        ct |log| = |start|;
+        cf |show|;
+            return b.v|value|;
+        end;
+        cf |bump|;
+            set>v|counter.value| = b.v|value| _+_ |1|;
+            return b.v|value|;
+        end;
+    end;
+    write counter.v|value|;
+    write | |;
+    write function.call |show| |void|;
+    write | |;
+    write function.call |bump| |void|;
+    write | |;
+    write counter.v|value|;
+    write | |;
+    write counter.tab|log|;
+    write | |;
+    cf |noBlock|;
+        return bn;
+    end;
+    write function.call |noBlock| |void|;
+_END_

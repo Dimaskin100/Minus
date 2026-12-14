@@ -1,0 +1,16 @@
+_MINUS PROGRAM control
+    cv |original| = |100|;
+    variable.control |original| |mirror|;
+    set>v|mirror| = |200|;
+    write |original|;
+    write | |;
+    set>v|original| = |300|;
+    write |mirror|;
+    write | |;
+    variable.control |mirror| |mirror2|;
+    set>v|mirror2| = |400|;
+    write |original|;
+    write | |;
+    delete vl|mirror|;
+    write |original|;
+_END_

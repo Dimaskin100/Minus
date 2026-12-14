@@ -1,0 +1,5 @@
+_MINUS PROGRAM stopper
+    write |before|;
+    stopProgram |exit-42|;
+    write |never|;
+_END_
