@@ -428,6 +428,9 @@ local function resetState()
   I.signal = nil       -- {type="return"|"stop", value=...}
   I.stopValue = VOID
   I.out = {}
+  I.libCache = {}
+  I.depth = 0
+  I.namedSrc = {}
 end
 
 -- вывод: хук писателя (тесты/встраивание) либо stdout + capture
@@ -474,7 +477,8 @@ local function getVar(env, ctx, name)
   if name == "void" then return VOID end
   local blk, key = name:match("^(%w+)%.(%w+)$")
   if blk then
-    local B = getBlockData(env, blk)
+    if blk == "b" then blk = ctx and ctx.declBlock end -- b. — самоссылка блока
+    local B = blk and getBlockData(env, blk)
     if B then
       if B.vars[key] ~= nil then return B.vars[key] end
       if B.tabs[key] then return VTabRef(key) end
@@ -506,7 +510,8 @@ local function setVar(env, ctx, name, value)
   name = resolveTwin(env, name)
   local blk, key = name:match("^(%w+)%.(%w+)$")
   if blk then
-    local B = getBlockData(env, blk)
+    if blk == "b" then blk = ctx and ctx.declBlock end
+    local B = blk and getBlockData(env, blk)
     if B then B.vars[key] = value end
     return
   end
@@ -854,6 +859,16 @@ local function readWordTerm(env, ctx, word, toks, pos)
   elseif dfn and (dfn == "v" or dfn == "tab" or dfn == "name") then
     dfn = nil -- блок.v|...|, блок.tab|...|, l.name — не вызовы
   end
+  if dn and dfn and (env.types[dn .. "." .. dfn] or hostTypes[dn .. "." .. dfn]) then
+    local args, np = {}, pos
+    while toks[np] and toks[np].k == "val" do
+      local av = getVar(env, ctx, toks[np].s)
+      args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np].s)
+      np = np + 1
+    end
+    local inst = instantiateType(env, ctx, dn .. "." .. dfn, args)
+    if inst then return inst, np end
+  end
   if dfn then
     local args, np = {}, pos
     while toks[np] do
@@ -995,6 +1010,11 @@ function callFunction(env, ctx, name, args)
     end
   end
   if not f then return VOID end
+  I.depth = (I.depth or 0) + 1
+  if I.depth > (minus.depthLimit or 5000) then
+    I.depth = I.depth - 1
+    return VOID -- превышение глубины: закон void
+  end
   local nctx = { locals = {}, func = name, declBlock = f.declBlock,
                  libName = f.lib }
   if args and #args > 0 then
@@ -1007,6 +1027,7 @@ function callFunction(env, ctx, name, args)
     nctx.localTabs = { arg = alist } -- tab|arg|^|1|, ^|2|... (канон)
   end
   execNodes(f.body, fenv, nctx)
+  I.depth = I.depth - 1
   if I.signal and I.signal.type == "return" then
     local v = I.signal.value
     I.signal = nil
@@ -1037,6 +1058,12 @@ instantiateType = function(env, ctx, name, args)
     for _, f in ipairs(def.fields) do map[f] = VOID end
     local nctx = { locals = {}, instance = map, typ = name,
                    libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock }
+    if args and #args > 0 then
+      nctx.locals["arg"] = args[1]
+      for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
+      nctx.localTabs = { arg = {} }
+      for i2, a in ipairs(args) do nctx.localTabs.arg[i2] = a end
+    end
     execNodes(def.body, env, nctx)
     I.signal = nil -- return |true|; — маркер завершения типа
     return VVt(map)
@@ -1098,8 +1125,16 @@ end
 
 local function execNode(node, env, ctx)
   if minus.hook then
-    local handled = minus.hook(node.text, node)
-    if handled and node.kind == "cmd" then return end
+    local isCmd = node.kind == "cmd"
+    local callHook = minus._manual or not isCmd
+    if isCmd and not callHook then
+      local head = firstWord(node.text) or ""
+      callHook = not BUILTIN[head] -- вне manual hook видит только хост-команды
+    end
+    if callHook then
+      local handled = minus.hook(node.text, node)
+      if handled and isCmd then return end
+    end
   end
   if node.kind == "blk" then
     local op = node.op
@@ -1195,7 +1230,11 @@ local function execNode(node, env, ctx)
       if name then
         if op == "createType" or op == "cty" then
           if not isReservedFor(env, "type", name) then
-            env.types[name] = { body = node.body, fields = collectTypeFields(node.body) }
+            local def = { body = node.body, fields = collectTypeFields(node.body) }
+            env.types[name] = def
+            if ctx and ctx.inBlockDecl then
+              env.types[ctx.inBlockDecl .. "." .. name] = def -- блок.тип
+            end
           end
         else
           if not isReservedFor(env, "op", name) then
@@ -1611,24 +1650,12 @@ end
 -- Библиотеки
 -- ===========================================================================
 
-local function readFile(p)
-  local f = io.open(p, "r")
-  if not f then return nil end
-  local s = f:read("a")
-  f:close()
-  return s
-end
-
 function loadLibrary(env, ctx, name, isGlobal)
-  local base = minus.baseDir or ""
+  -- ядро не читает файлы: источник даёт только libLoader (хост); нет — тихий отказ
   local src = libLoader and libLoader(name)
-  if not src then
-    src = readFile(base .. name .. ".minus")
-       or readFile(base .. name .. ".mlib")
-       or readFile(name .. ".minus")
-       or readFile(name .. ".mlib")
-  end
   if not src then return end
+  local cacheKey = name .. (isGlobal and "#g" or "#i")
+  if I.libCache[cacheKey] then return end -- повторный add идемпотентен
   local kind, lname, body, line0 = extractProgram(src)
   if not body then return end
   local errs = {}
@@ -1637,11 +1664,13 @@ function loadLibrary(env, ctx, name, isGlobal)
   if isGlobal then
     local nctx = { libName = lname, locals = {} }
     execNodes(ast, env, nctx)
+    I.libCache[cacheKey] = true
   else
     local lenv = newEnv(lname, "LIBRARY")
     local nctx = { libName = lname, locals = {} }
     execNodes(ast, lenv, nctx)
     I.libs[lname] = lenv
+    I.libCache[cacheKey] = true
   end
 end
 
@@ -1666,6 +1695,7 @@ end
 -- ===========================================================================
 
 function minus.errors(src)
+  if I.namedSrc and I.namedSrc[src] then src = I.namedSrc[src] end -- имя программы
   local errs = {}
   local kind, name, body = extractProgram(src)
   if kind == "unterminated" then
@@ -1790,6 +1820,10 @@ function minus.manual(b)
   minus._manual = b and true or false
 end
 
+function minus.setDepthLimit(n)
+  minus.depthLimit = n
+end
+
 function minus.set(code)
   minus._stored = code
 end
@@ -1807,6 +1841,7 @@ function minus.start(code)
   local cmds = splitCommands(body, line0 or 1, errs)
   local ast = buildAST(cmds, 1, false, errs)
   I.env = newEnv(name or "program", (kind == "LIBRARY") and "LIBRARY" or "PROGRAM")
+  if name then I.namedSrc[name] = src end
   local ok, res = pcall(execNodes, ast, I.env, { libName = name, locals = {} })
   local stopValue = nil
   if not ok then
@@ -1835,6 +1870,8 @@ function minus.link(ref)
     return out
   end
   if type(ref) == "string" then
+    local lit = ref:match("^minus|(.*)|$")
+    if lit then return lit end -- системный литерал защищённого токена
     local name = resolveTwin(env, ref)
     if env.vars[name] then return minus.link(env.vars[name]) end
     if env.tabs[name] then return copyListRO(env.tabs[name]) end
@@ -1981,6 +2018,13 @@ function minus.getCode()
 end
 
 -- перехват вывода для тестов/встраивания
+-- minus.safeArgument: белый список токенов хоста вне пайпов;
+-- системный литерал minus|токен| разрешается через minus.link
+function minus.safeArgument(list)
+  minus._safeArgs = {}
+  for _, tok in ipairs(list or {}) do minus._safeArgs[tok] = true end
+end
+
 function minus.setWriter(fn)
   _G._minusWriter = fn
 end
@@ -2000,6 +2044,19 @@ if arg and arg[0] and arg[0]:match("minus%.lua$") and arg[1] then
   minus.baseDir = arg[1]:match("(.-)[^/\\]+$") or ""
   minus.setWriter(function(str) io.write(str) end)
   minus.setReader(function() return io.read("l") end)
+  minus.setLibraryLoader(function(name)
+    local base = minus.baseDir or ""
+    local function rf(p)
+      local f = io.open(p, "r")
+      if not f then return nil end
+      local s2 = f:read("a")
+      f:close()
+      return s2
+    end
+    return rf(base .. name .. ".mns") or rf(name .. ".mns")
+        or rf(base .. name .. ".minus") or rf(name .. ".minus")
+        or rf(base .. name .. ".mlib") or rf(name .. ".mlib")
+  end)
   local res = minus.start(src)
   if res and res.error then
     io.stderr:write("minus: ошибка: " .. res.error .. "\n")
