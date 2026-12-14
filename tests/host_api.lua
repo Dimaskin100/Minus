@@ -180,5 +180,39 @@ _END_
 ]])
 check("stopValue хосту", r.stopValue ~= nil and tostring(r.stopValue.v) == "code9")
 
+-- 12. minus.setReader: ввод инжектируется хостом
+minus.setReader(function() return "injected-line" end)
+r, o = run([[
+_MINUS PROGRAM hostapi12
+    get>v|line|;
+    write |line|;
+_END_
+]])
+check("setReader", o == "injected-line")
+minus.setReader(nil)
+
+-- 13. minus.setLibraryLoader: библиотеки грузятся из памяти хоста
+minus.setLibraryLoader(function(name)
+  if name == "memlib" then
+    return [[_MINUS LIBRARY memlib
+    cv |memVar| = |from-memory|;
+    cf |memFn|;
+        write |memFn|;
+    end;
+_END_]]
+  end
+  return nil
+end)
+r, o = run([[
+_MINUS PROGRAM hostapi13
+    add |memlib| |false|;
+    memFn |void|;
+    add |memlib| |true|;
+    write |memVar|;
+_END_
+]])
+check("setLibraryLoader (вызов + глобальное слияние)", o == "memFnfrom-memory")
+minus.setLibraryLoader(nil)
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

@@ -27,6 +27,11 @@ minus.hook = nil        -- function(cmdText, node|nil) -> true|false
 local hostTypes = {}    -- name -> function(args) -> map (minusType)
 local hostOps   = {}    -- name -> function(a, b) -> value (minusOperation)
 
+-- инжектируемые хуком ввода-вывода и загрузки библиотек (для MinOs и тестов)
+local ioReader, libLoader = nil, nil
+function minus.setReader(fn) ioReader = fn end
+function minus.setLibraryLoader(fn) libLoader = fn end
+
 -- Минус-тип от хоста: minus.minusType(name, ctor)
 function minus.minusType(name, ctor) hostTypes[name] = ctor end
 -- Минус-операция от хоста: minus.minusOperation(name, fn)
@@ -588,7 +593,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
         arg = (av ~= nil) and av or parseLiteral(argT.s)
         np2 = np + 1
       end
-      return callFunction(env, ctx, nm, arg), np2
+      return callFunction(env, ctx, nm, { arg }), np2
     end
     return VOID, pos
   end
@@ -766,17 +771,28 @@ function callCustomOp(env, ctx, name, a, b)
   return VOID
 end
 
-function callFunction(env, ctx, name, arg)
+function callFunction(env, ctx, name, args)
   local f = env.funcs[name]
+  local fenv = env
   if not f then
     local v = getVar(env, ctx, name)
     if v and v.t == "fl" then f = env.funcs[v.v] end
   end
+  if not f then
+    -- вызов из изолированной библиотеки разрешён, данные — нет:
+    -- программа может вызывать функции библиотек, но не видит их переменные
+    for _, lenv in pairs(I.libs) do
+      if lenv.funcs[name] then f = lenv.funcs[name]; fenv = lenv; break end
+    end
+  end
   if not f then return VOID end
   local nctx = { locals = {}, func = name, declBlock = f.declBlock,
                  libName = f.lib }
-  if arg ~= nil then nctx.locals["arg"] = arg end
-  execNodes(f.body, env, nctx)
+  if args and #args > 0 then
+    if #args == 1 then nctx.locals["arg"] = args[1] end
+    for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
+  end
+  execNodes(f.body, fenv, nctx)
   if I.signal and I.signal.type == "return" then
     local v = I.signal.value
     I.signal = nil
@@ -863,10 +879,9 @@ local function execNode(node, env, ctx)
         return (v and tonumber_str(valToStr(v))) or 0
       end
       local from, to = bound(1), bound(2)
-      local step = (from > to) and -1 or 1
       local i, j = from, to
       local count = 0
-      while (step > 0 and i <= j) or (step < 0 and i >= j) do
+      while i <= j do
         if I.stopCount > 0 then I.stopCount = I.stopCount - 1; break end
         if I.skipCount > 0 then
           I.skipCount = I.skipCount - 1
@@ -877,7 +892,7 @@ local function execNode(node, env, ctx)
           ctx.locals["it"] = prevIt
         end
         if I.signal then return end
-        i = i + step
+        i = i + 1
         count = count + 1
         if count > minus.infinityLimit then break end
       end
@@ -1100,9 +1115,9 @@ local function execNode(node, env, ctx)
     local ws = splitArgs(afterKeyword(text, "function.call"))
     local name = pipeVal(ws[1])
     if name then
-      local arg = nil
-      if ws[2] then arg = evalSingle(env, ctx, ws[2]) end
-      callFunction(env, ctx, name, arg)
+      local args = {}
+      if ws[2] then args[1] = evalSingle(env, ctx, ws[2]) end
+      callFunction(env, ctx, name, args)
     end
   elseif head == "function.get" then
     local dest = text:match("^function.get>v|([^|]+)|")
@@ -1118,7 +1133,7 @@ local function execNode(node, env, ctx)
   elseif head == "get" then
     local target = text:match("^get>v|([^|]+)|")
     if target then
-      local line = io.read("l")
+      local line = ioReader and ioReader() or io.read("l")
       if line == nil then declareVar(env, ctx, target, VOID)
       else declareVar(env, ctx, target, VText(line)) end
     end
@@ -1165,7 +1180,30 @@ local function execNode(node, env, ctx)
     local v = rest ~= "" and evalExprStr(env, ctx, rest) or VOID
     I.signal = { type = "stop", value = v }
   else
-    -- неизвестная команда: уже отдана hook; иначе — закон несуществующей команды
+    -- прямой вызов функции по имени: greet |a| |b|;
+    -- один аргумент -> arg и arg1, несколько -> arg1..argN
+    -- (поиск также в изолированных библиотеках: вызов разрешён)
+    local fenv = env
+    if not env.funcs[head] then
+      for _, lenv in pairs(I.libs) do
+        if lenv.funcs[head] then fenv = lenv; break end
+      end
+    end
+    if fenv.funcs[head] then
+      local args = {}
+      local rest = afterKeyword(text, head)
+      if rest ~= "" then
+        for _, w in ipairs(splitArgs(rest)) do
+          local pv = pipeVal(w)
+          if pv then
+            local v = getVar(env, ctx, pv)
+            args[#args+1] = (v ~= nil) and v or parseLiteral(pv)
+          end
+        end
+      end
+      callFunction(fenv, ctx, head, args)
+    end
+    -- иначе — закон несуществующей команды: уже отдана hook
   end
 
   -- распространение skip/stop вверх (циклы смотрят и вычитают)
@@ -1194,10 +1232,13 @@ end
 
 function loadLibrary(env, ctx, name, isGlobal)
   local base = minus.baseDir or ""
-  local src = readFile(base .. name .. ".minus")
-             or readFile(base .. name .. ".mlib")
-             or readFile(name .. ".minus")
-             or readFile(name .. ".mlib")
+  local src = libLoader and libLoader(name)
+  if not src then
+    src = readFile(base .. name .. ".minus")
+       or readFile(base .. name .. ".mlib")
+       or readFile(name .. ".minus")
+       or readFile(name .. ".mlib")
+  end
   if not src then return end
   local kind, lname, body, line0 = extractProgram(src)
   if not body then return end
