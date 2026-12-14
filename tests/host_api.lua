@@ -370,6 +370,36 @@ _END_
 check("приёмник >tab|", o == "row1")
 minus.onHost = nil
 
+-- 21. Транспорт: заголовок table: + дыры u|| (roundtrip идемпотентен по дырам)
+r, o = run([[
+_MINUS PROGRAM hostapi21
+    ct |nums| = |1|, |2|, |3|;
+    table.del |nums| |2|;
+    tableToText>v|packed| tl|nums|;
+    write v|packed|;
+    write | |;
+    textToTable>tab|back| v|packed|;
+    write tab|back|^|1|;
+    write | |;
+    write tab|back|^|2|;
+    write | |;
+    write tab|back|^|3|;
+_END_
+]])
+check("транспорт: заголовок + дыры",
+  o == "table:n|1|, u||, n|3| 1   3")
+
+-- 22. Дыра и void различаются в транспорте (del vs free)
+r, o = run([[
+_MINUS PROGRAM hostapi22
+    ct |xs| = |a|, |c|;
+    table.free |xs| |1|;
+    tableToText>v|s| tl|xs|;
+    write v|s|;
+_END_
+]])
+check("транспорт: void ячейка = v||", o == "table:v||, s|c|")
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

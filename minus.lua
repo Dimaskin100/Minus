@@ -219,7 +219,10 @@ function serializeList(list)
   for k in pairs(list) do
     if type(k) == "number" and k > maxI then maxI = k end
   end
-  for i = 1, maxI do parts[#parts+1] = serializeVal(list[i]) end
+  for i = 1, maxI do
+    -- дыра (table.del) — u||; значение void (table.free) — v||: разные вещи
+    parts[#parts+1] = list[i] == nil and "u||" or serializeVal(list[i])
+  end
   return table.concat(parts, ", ")
 end
 
@@ -245,20 +248,24 @@ end
 
 local function parseTransport(str)
   local list = {}
-  for _, item in ipairs(splitTransport(str)) do
+  local idx = 0
+  for _, item in ipairs(splitTransport(str:match("^table:(.*)$") or str)) do
     local kind, body = item:match("^(%a+)|(.*)|$")
+    idx = idx + 1
     if kind == "n" then
-      list[#list+1] = VNum(tonumber(body) or 0)
+      list[idx] = VNum(tonumber(body) or 0)
     elseif kind == "b" then
-      list[#list+1] = VBool(body == "true")
+      list[idx] = VBool(body == "true")
     elseif kind == "s" then
-      list[#list+1] = VSym(unescTrans(body))
+      list[idx] = VSym(unescTrans(body))
     elseif kind == "t" then
-      list[#list+1] = VText(unescTrans(body))
+      list[idx] = VText(unescTrans(body))
     elseif kind == "tab" then
-      list[#list+1] = VTab(parseTransport(body))
+      list[idx] = VTab(parseTransport(body))
+    elseif kind == "u" then
+      -- дыра: ячейка остаётся пустой (не void)
     else
-      list[#list+1] = VOID
+      list[idx] = VOID
     end
   end
   return list
@@ -1422,7 +1429,8 @@ local function execCmd(text, env, ctx)
     local nm = refName(splitArgs(rest)[1])
     local list = nm and getTable(env, ctx, nm)
     if dest then
-      declareVar(env, ctx, dest, VText(list and serializeList(list) or ""))
+      declareVar(env, ctx, dest,
+        VText("table:" .. (list and serializeList(list) or "")))
     end
   elseif head == "textToTable" then
     local dest = text:match("^textToTable>tab|([^|]+)|")
