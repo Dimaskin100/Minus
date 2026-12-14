@@ -357,51 +357,34 @@ local function firstWord(text)
   return text:match("^([^%s|]+)")
 end
 
--- построение AST; возвращает nodes, nextPos, tag("else")
-local function buildAST(cmds, pos, stopAtEnd, errs)
-  local nodes = {}
+-- сборка тела блока из очереди: до парного end; на глубине 1;
+-- else; на глубине 1 делит тело на две ветки (только для if)
+local function collectUntil(cmds, pos, allowElse)
+  local body = {}
+  local els = nil
+  local cur = body
+  local depth = 0
   while pos <= #cmds do
     local c = cmds[pos]
-    local text = c.text
-    local head = firstWord(text) or ""
-    local llocal = false
+    local head = firstWord(c.text) or ""
     local lbare = head:match("^l%.(%w+)$")
-    if lbare and isOpen(lbare) then
-      head = lbare
-      text = text:sub(3)
-      llocal = true
-    end
-    if head == "end" then
-      if stopAtEnd then return nodes, pos, "end" end
-      errs[#errs+1] = { line = c.line, arg = "end", message = "end; without opening command" }
-      pos = pos + 1
-    elseif head == "else" then
-      if stopAtEnd then return nodes, pos, "else" end
-      errs[#errs+1] = { line = c.line, arg = "else", message = "else; outside if" }
-      pos = pos + 1
-    elseif isOpen(head) then
-      local body, npos, tag = buildAST(cmds, pos + 1, true, errs)
-      local els = nil
-      if tag == "else" then
-        if head ~= "if" then
-          errs[#errs+1] = { line = cmds[npos].line, arg = "else", message = "else; allowed only in if" }
-        end
-        els, npos, tag = buildAST(cmds, npos + 1, true, errs)
-      end
-      if tag ~= "end" then
-        errs[#errs+1] = { line = c.line, arg = head, message = "block '" .. head .. "' not closed by end;" }
-      end
-      nodes[#nodes+1] = { kind = "blk", op = head, text = text,
-                          body = body, els = els, line = c.line, llocal = llocal }
-      pos = npos + 1
+    local effHead = (lbare and (OPENERS[lbare] or minus.endCommands[lbare])) and lbare or head
+    if depth == 0 and head == "end" then
+      return body, els, pos + 1, true
+    elseif depth == 0 and allowElse and head == "else" then
+      els = {}
+      cur = els
     else
-      nodes[#nodes+1] = { kind = "cmd", text = text, line = c.line }
-      pos = pos + 1
+      if OPENERS[effHead] or minus.endCommands[effHead] then
+        depth = depth + 1
+      elseif head == "end" then
+        depth = depth - 1
+      end
+      cur[#cur+1] = c
     end
+    pos = pos + 1
   end
-  if stopAtEnd then errs[#errs+1] = { line = cmds[#cmds] and cmds[#cmds].line or 1, arg = "program",
-    message = "unexpected end of code: expected end;" } end
-  return nodes, pos, nil
+  return body, els, pos, false
 end
 
 -- ===========================================================================
@@ -1021,7 +1004,7 @@ function callCustomOp(env, ctx, name, a, b)
     local nctx = { locals = { arg1 = a, arg2 = b }, op = name,
                    libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock,
                    localTabs = { arg = { a, b } } }
-    execNodes(body, env, nctx)
+    runCmds(body, env, nctx)
     if I.signal and I.signal.type == "return" then
       local v = I.signal.value
       I.signal = nil
@@ -1068,7 +1051,7 @@ function callFunction(env, ctx, name, args)
     if #args == 1 then nctx.locals["arg"] = args[1] end
     nctx.localTabs = { arg = alist } -- tab|arg|^|1|, ^|2|... (канон)
   end
-  execNodes(f.body, fenv, nctx)
+  runCmds(f.body, fenv, nctx)
   I.depth = I.depth - 1
   if I.signal and I.signal.type == "return" then
     local v = I.signal.value
@@ -1084,11 +1067,10 @@ end
 
 local function collectTypeFields(body)
   local fields = {}
-  for _, node in ipairs(body) do
-    if node.kind == "cmd" then
-      local f = node.text:match("^cv%s+|([^|]+)|")
-      if f then fields[#fields+1] = f end
-    end
+  for _, c in ipairs(body or {}) do
+    local t = c.text:gsub("^l%.", "")
+    local f = t:match("^cv%s+|([^|]+)|")
+    if f then fields[#fields+1] = f end
   end
   return fields
 end
@@ -1106,7 +1088,7 @@ instantiateType = function(env, ctx, name, args)
       nctx.localTabs = { arg = {} }
       for i2, a in ipairs(args) do nctx.localTabs.arg[i2] = a end
     end
-    execNodes(def.body, env, nctx)
+    runCmds(def.body, env, nctx)
     I.signal = nil -- return |true|; — маркер завершения типа
     return VVt(map)
   end
@@ -1165,134 +1147,8 @@ local function declareFunction(env, ctx, name, body, forceLocal)
   end
 end
 
-local function execNode(node, env, ctx)
-  if minus.hook then
-    local isCmd = node.kind == "cmd"
-    local callHook = minus._manual or not isCmd
-    if isCmd and not callHook then
-      local head = firstWord(node.text) or ""
-      callHook = not BUILTIN[head] -- вне manual hook видит только хост-команды
-    end
-    if callHook then
-      local handled = minus.hook(node.text, node)
-      if handled and isCmd then return end
-    end
-  end
-  if node.kind == "blk" then
-    local op = node.op
-    if op == "if" then
-      local cond = evalCondStr(env, ctx, afterKeyword(node.text, "if"))
-      if truthy(cond) then execNodes(node.body, env, ctx)
-      elseif node.els then execNodes(node.els, env, ctx) end
-    elseif op == "for" then
-      ensureLocals(ctx)
-      local vals = {}
-      for _, t in ipairs(tokenizeExpr(afterKeyword(node.text, "for"))) do
-        if t.k == "val" then vals[#vals+1] = t.s end
-      end
-      local function bound(i)
-        local v = (vals[i] ~= nil) and getVar(env, ctx, vals[i]) or nil
-        if v == nil and vals[i] then v = parseLiteral(vals[i]) end
-        return (v and tonumber_str(valToStr(v))) or 0
-      end
-      local from, to = bound(1), bound(2)
-      local i, j = from, to
-      local count = 0
-      while i <= j do
-        if I.stopCount > 0 then I.stopCount = I.stopCount - 1; break end
-        if I.skipCount > 0 then
-          I.skipCount = I.skipCount - 1
-        else
-          local prevIt = ctx.locals["it"]
-          ctx.locals["it"] = VNum(i)
-          execNodes(node.body, env, ctx)
-          ctx.locals["it"] = prevIt
-        end
-        if I.signal then return end
-        i = i + 1
-        count = count + 1
-        if count > minus.infinityLimit then break end
-      end
-      I.skipCount = 0 -- незавершённый skip поглощается циклом
-    elseif op == "inf" then
-      ensureLocals(ctx)
-      local count = 0
-      while true do
-        if I.stopCount > 0 then I.stopCount = I.stopCount - 1; break end
-        if I.skipCount > 0 then
-          I.skipCount = I.skipCount - 1
-        else
-          execNodes(node.body, env, ctx)
-        end
-        if I.signal then return end
-        count = count + 1
-        if count >= minus.infinityLimit then break end
-      end
-      I.skipCount = 0 -- незавершённый skip поглощается циклом
-    elseif op == "cf" then
-      local name = pipeVal(splitArgs(afterKeyword(node.text, "cf"))[1])
-      if name then declareFunction(env, ctx, name, node.body, node.llocal) end
-    elseif op == "fft" then
-      local ws = splitArgs(afterKeyword(node.text, "fft"))
-      local name = pipeVal(ws[1])
-      local codeVar = ws[2] and ws[2]:match("^v|(.*)|$")
-      if name and codeVar then
-        local src = getVar(env, ctx, codeVar)
-        local text = src and valToStr(src) or ""
-        local errs = {}
-        local cmds = splitCommands(text, 1, errs)
-        local body = buildAST(cmds, 1, false, errs)
-        declareFunction(env, ctx, name, body, node.llocal)
-      end
-    elseif op == "block" then
-      local name = pipeVal(splitArgs(afterKeyword(node.text, "block"))[1])
-      if name and not isReservedFor(env, "block", name) and not env.blocks[name] then
-        env.blocks[name] = { vars = {}, tabs = {} }
-        local nctx = {}
-        for k, v in pairs(ctx) do nctx[k] = v end
-        nctx.inBlockDecl = name
-        nctx.declBlock = name
-        for _, n2 in ipairs(node.body) do
-          if n2.kind == "cmd" then
-            local h = (firstWord(n2.text) or ""):match("^([^>]+)") or ""
-            local lb = h:match("^l%.(%w+)$") or h
-            -- внутри блока только объявления: cv, ct (код не выполняется)
-            if lb == "cv" or lb == "ct" then execNode(n2, env, nctx) end
-          elseif n2.kind == "blk"
-                 and (n2.op == "cf" or n2.op == "fft" or n2.op == "cty"
-                      or n2.op == "createType" or n2.op == "co"
-                      or n2.op == "createOperation") then
-            execNode(n2, env, nctx)
-          end
-          -- код и вложенные block внутри блока не выполняются
-        end
-      end
-    elseif op == "createType" or op == "cty" or op == "createOperation" or op == "co" then
-      local name = pipeVal(splitArgs(afterKeyword(node.text, op))[1])
-      if name then
-        if op == "createType" or op == "cty" then
-          if not isReservedFor(env, "type", name) then
-            local def = { body = node.body, fields = collectTypeFields(node.body) }
-            env.types[name] = def
-            if ctx and ctx.inBlockDecl then
-              env.types[ctx.inBlockDecl .. "." .. name] = def -- блок.тип
-            end
-          end
-        else
-          if not isReservedFor(env, "op", name) then
-            env.ops[name] = node.body
-          end
-        end
-      end
-    elseif minus.endCommands[op] then
-      -- команда хоста с телом: полностью отдаётся hook
-      if minus.hook then minus.hook(node.text, node) end
-    end
-    return
-  end
-
+local function execCmd(text, env, ctx)
   -- обычная команда
-  local text = node.text
   local head = (firstWord(text) or ""):match("^([^>]+)") or ""
   local lbare = head:match("^l%.(%w+)$")
   if lbare == "cv" or lbare == "ct" then
@@ -1547,8 +1403,7 @@ local function execNode(node, env, ctx)
       local srctext = src and valToStr(src) or ""
       local errs2 = {}
       local cmds2 = splitCommands(srctext, 1, errs2)
-      local body2 = buildAST(cmds2, 1, false, errs2)
-      declareFunction(env, ctx, name, body2)
+      declareFunction(env, ctx, name, cmds2)
     end
   elseif head == "function.call" then
     local ws = splitArgs(afterKeyword(text, "function.call"))
@@ -1679,13 +1534,197 @@ local function execNode(node, env, ctx)
   -- распространение skip/stop вверх (циклы смотрят и вычитают)
 end
 
-function execNodes(nodes, env, ctx)
-  for _, node in ipairs(nodes) do
-    execNode(node, env, ctx)
-    if I.signal then return true end
-    if I.skipCount > 0 or I.stopCount > 0 then return true end
+-- ===========================================================================
+-- Конвейер (канон Build 2): плоская очередь команд, if — препроцессор
+-- очереди без кадра стека, циклы и функции — рекурсивный runCmds
+-- ===========================================================================
+
+-- объявления-команды внутри block (код не выполняется)
+local function isDeclCmd(text)
+  local h = (firstWord(text) or ""):match("^([^>]+)") or ""
+  return h == "cv" or h == "ct" or h == "l.cv" or h == "l.ct"
+end
+
+-- объявления-блоки: cf, fft, block, cty/createType, co/createOperation
+local function declareBlk(head, text, body, llocal, env, ctx)
+  if head == "cf" then
+    local name = pipeVal(splitArgs(afterKeyword(text, "cf"))[1])
+    if name then declareFunction(env, ctx, name, body, llocal) end
+  elseif head == "fft" then
+    local ws = splitArgs(afterKeyword(text, "fft"))
+    local name = pipeVal(ws[1])
+    local codeVar = ws[2] and ws[2]:match("^v|(.*)|$")
+    if name and codeVar then
+      local src = getVar(env, ctx, codeVar)
+      local t = src and valToStr(src) or ""
+      local errs = {}
+      local fcmds = splitCommands(t, 1, errs)
+      declareFunction(env, ctx, name, fcmds, llocal)
+    end
+  elseif head == "block" then
+    local name = pipeVal(splitArgs(afterKeyword(text, "block"))[1])
+    if name and not isReservedFor(env, "block", name) and not env.blocks[name] then
+      env.blocks[name] = { vars = {}, tabs = {} }
+      local nctx = {}
+      for k, v in pairs(ctx) do nctx[k] = v end
+      nctx.inBlockDecl = name
+      nctx.declBlock = name
+      runCmds(body, env, nctx, true) -- внутри блока только объявления
+    end
+  elseif head == "createType" or head == "cty" or head == "createOperation" or head == "co" then
+    local name = pipeVal(splitArgs(afterKeyword(text, head))[1])
+    if name then
+      if head == "createType" or head == "cty" then
+        if not isReservedFor(env, "type", name) then
+          local def = { body = body, fields = collectTypeFields(body) }
+          env.types[name] = def
+          if ctx and ctx.inBlockDecl then
+            env.types[ctx.inBlockDecl .. "." .. name] = def
+          end
+        end
+      else
+        if not isReservedFor(env, "op", name) then
+          env.ops[name] = body
+        end
+      end
+    end
   end
-  return false
+end
+
+-- for: границы вычисляются заново на каждом исполнении, тело — конвейером
+local function runFor(text, body, env, ctx)
+  ensureLocals(ctx)
+  local vals = {}
+  for _, t in ipairs(tokenizeExpr(afterKeyword(text, "for"))) do
+    if t.k == "val" then vals[#vals+1] = t.s end
+  end
+  local function bound(i)
+    local v = (vals[i] ~= nil) and getVar(env, ctx, vals[i]) or nil
+    if v == nil and vals[i] then v = parseLiteral(vals[i]) end
+    return (v and tonumber_str(valToStr(v))) or 0
+  end
+  local from, to = bound(1), bound(2)
+  local i, j = from, to
+  local count = 0
+  while i <= j do
+    if I.stopCount > 0 then I.stopCount = I.stopCount - 1; break end
+    if I.skipCount > 0 then
+      I.skipCount = I.skipCount - 1
+    else
+      local prevIt = ctx.locals["it"]
+      ctx.locals["it"] = VNum(i)
+      runCmds(body, env, ctx)
+      ctx.locals["it"] = prevIt
+    end
+    if I.signal then return end
+    i = i + 1
+    count = count + 1
+    if count > minus.infinityLimit then break end
+  end
+  I.skipCount = 0 -- незавершённый skip поглощается циклом
+end
+
+-- хук хоста (manual — все команды; вне manual — только хост-команды)
+local function callHookFor(text, line)
+  if not minus.hook then return false end
+  local h = (firstWord(text) or ""):match("^([^>]+)") or ""
+  local lb = h:match("^l%.(%w+)$")
+  local eff = lb or h
+  local callHook = minus._manual or not BUILTIN[eff]
+  if not callHook then return false end
+  return minus.hook(text, { kind = "cmd", text = text, line = line }) == true
+end
+
+-- конвейер: исполняет очередь команд; тела блоков не мутируются
+function runCmds(cmds, env, ctx, declOnly)
+  local pos = 1
+  while pos <= #cmds do
+    local c = cmds[pos]
+    local text = c.text
+    local head = firstWord(text) or ""
+    local llocal = false
+    local lbare = head:match("^l%.(%w+)$")
+    if lbare and (OPENERS[lbare] or minus.endCommands[lbare]) then
+      head = lbare
+      text = text:sub(3)
+      llocal = true
+    end
+    if head == "if" then
+      local body, els, npos = collectUntil(cmds, pos + 1, true)
+      if minus.hook then
+        minus.hook(c.text, { kind = "blk", op = "if", text = text, body = body,
+                             els = els, line = c.line, llocal = llocal })
+      end
+      local cond = evalCondStr(env, ctx, afterKeyword(text, "if"))
+      local branch = truthy(cond) and body or els
+      if branch and #branch > 0 then
+        -- выбранная ветка вставляется в начало очереди, без кадра стека
+        local newCmds = {}
+        for i = 1, pos - 1 do newCmds[i] = cmds[i] end
+        local n = pos - 1
+        for _, bc in ipairs(branch) do n = n + 1; newCmds[n] = bc end
+        for i = npos, #cmds do n = n + 1; newCmds[n] = cmds[i] end
+        cmds = newCmds
+      else
+        pos = npos
+      end
+    elseif head == "for" then
+      local body, _, npos = collectUntil(cmds, pos + 1, false)
+      if minus.hook then
+        minus.hook(c.text, { kind = "blk", op = "for", text = text, body = body,
+                             line = c.line, llocal = llocal })
+      end
+      runFor(text, body, env, ctx)
+      pos = npos
+    elseif head == "inf" then
+      local body, _, npos = collectUntil(cmds, pos + 1, false)
+      if minus.hook then
+        minus.hook(c.text, { kind = "blk", op = "inf", text = text, body = body,
+                             line = c.line, llocal = llocal })
+      end
+      ensureLocals(ctx)
+      local count = 0
+      while true do
+        if I.stopCount > 0 then I.stopCount = I.stopCount - 1; break end
+        if I.skipCount > 0 then
+          I.skipCount = I.skipCount - 1
+        else
+          runCmds(body, env, ctx)
+        end
+        if I.signal then return end
+        count = count + 1
+        if count >= minus.infinityLimit then break end
+      end
+      I.skipCount = 0 -- незавершённый skip поглощается циклом
+      pos = npos
+    elseif OPENERS[head] then
+      local body, _, npos = collectUntil(cmds, pos + 1, false)
+      if minus.hook then
+        minus.hook(c.text, { kind = "blk", op = head, text = text, body = body,
+                             line = c.line, llocal = llocal })
+      end
+      if not (declOnly and head == "block") then -- вложенный block запрещён
+        declareBlk(head, text, body, llocal, env, ctx)
+      end
+      pos = npos
+    elseif minus.endCommands[head] then
+      local body, _, npos = collectUntil(cmds, pos + 1, false)
+      if minus.hook then
+        minus.hook(text, { kind = "blk", op = head, text = text, body = body,
+                           line = c.line, llocal = llocal })
+      end
+      pos = npos
+    else
+      if not declOnly or isDeclCmd(text) then
+        if not callHookFor(text, c.line) then
+          execCmd(text, env, ctx)
+        end
+      end
+      pos = pos + 1
+    end
+    if I.signal then return end
+    if I.stopCount > 0 or I.skipCount > 0 then return end
+  end
 end
 
 -- ===========================================================================
@@ -1702,15 +1741,14 @@ function loadLibrary(env, ctx, name, isGlobal)
   if not body then return end
   local errs = {}
   local cmds = splitCommands(body, line0 or 1, errs)
-  local ast = buildAST(cmds, 1, false, errs)
   if isGlobal then
     local nctx = { libName = lname, locals = {} }
-    execNodes(ast, env, nctx)
+    runCmds(cmds, env, nctx)
     I.libCache[cacheKey] = true
   else
     local lenv = newEnv(lname, "LIBRARY")
     local nctx = { libName = lname, locals = {} }
-    execNodes(ast, lenv, nctx)
+    runCmds(cmds, lenv, nctx)
     I.libs[lname] = lenv
     I.libCache[cacheKey] = true
   end
@@ -1760,88 +1798,103 @@ function minus.errors(src)
     end
   end
 
-  local ast = buildAST(cmds, 1, false, errs)
-
   local function nameOf(head, text)
     local after = afterKeyword(text, head)
     return pipeVal((splitArgs(after))[1])
   end
 
-  local function walk(nodes, inFunc, inBlock, depth)
-    for _, node in ipairs(nodes) do
-      if node.kind == "cmd" then
-        local head = firstWord(node.text) or ""
-        if head == "cv" or head == "ct" then
-          local nm = nameOf(head, node.text)
+  local function staticWalk(cmds, inFunc, inBlock)
+    local pos = 1
+    while pos <= #cmds do
+      local c = cmds[pos]
+      local text = c.text
+      local head = firstWord(text) or ""
+      local lbare = head:match("^l%.(%w+)$")
+      local effHead = (lbare and (OPENERS[lbare] or minus.endCommands[lbare])) and lbare or head
+      if head == "end" then
+        errs[#errs+1] = { line = c.line, arg = "end", message = "end; without opening command" }
+        pos = pos + 1
+      elseif head == "else" then
+        errs[#errs+1] = { line = c.line, arg = "else", message = "else; outside if" }
+        pos = pos + 1
+      elseif OPENERS[effHead] or minus.endCommands[effHead] then
+        local ltext = lbare and text:sub(3) or text
+        if effHead == "block" then
+          local nm = nameOf("block", ltext)
+          if inBlock then
+            errs[#errs+1] = { line = c.line, arg = effHead, message = "blocks cannot be nested" }
+          end
           if nm == "b" then
-            errs[#errs+1] = { line = node.line, arg = head, message =
-              "cannot create base entity: " .. head .. " |b|" }
+            errs[#errs+1] = { line = c.line, arg = effHead, message = "cannot create block b: it exists" }
+          elseif minus.blocks[nm] then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "block name reserved by host: " .. nm }
+          end
+        elseif effHead == "cf" then
+          local nm = nameOf("cf", ltext)
+          if BUILTIN[nm] then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "redefinition of builtin command: " .. nm }
+          elseif minus.functions[nm] then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "function name reserved by host: " .. nm }
+          end
+        elseif effHead == "createType" or effHead == "cty" then
+          local nm = nameOf(effHead, ltext)
+          if minus.types[nm] then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "type name reserved by host: " .. nm }
+          end
+        elseif effHead == "co" or effHead == "createOperation" then
+          local nm = nameOf(effHead, ltext)
+          if minus.operations[nm] then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "operation name reserved by host: " .. nm }
+          end
+        end
+        local body, els, npos, closed = collectUntil(cmds, pos + 1, effHead == "if")
+        if not closed then
+          errs[#errs+1] = { line = c.line, arg = effHead, message =
+            "block '" .. effHead .. "' not closed by end;" }
+        end
+        if not (effHead == "block" and inBlock) then
+          local ninF = inFunc or (effHead == "cf" or effHead == "fft"
+            or effHead == "createType" or effHead == "cty"
+            or effHead == "co" or effHead == "createOperation")
+          local ninB = inBlock or (effHead == "block")
+          staticWalk(body, ninF, ninB)
+        end
+        if els then staticWalk(els, inFunc, inBlock) end
+        pos = npos
+      else
+        local nm2 = lbare or head
+        if nm2 == "cv" or nm2 == "ct" then
+          local ltext2 = lbare and text:sub(3) or text
+          local nm = nameOf(nm2, ltext2)
+          if nm == "b" then
+            errs[#errs+1] = { line = c.line, arg = nm2, message =
+              "cannot create base entity: " .. nm2 .. " |b|" }
           elseif BUILTIN[nm] then
-            errs[#errs+1] = { line = node.line, arg = head, message =
+            errs[#errs+1] = { line = c.line, arg = nm2, message =
               "redefinition of builtin command: " .. nm }
           elseif minus.commands[nm] then
-            errs[#errs+1] = { line = node.line, arg = head, message =
+            errs[#errs+1] = { line = c.line, arg = nm2, message =
               "name reserved by host: " .. nm }
           end
-        elseif head == "cf" then
-          -- cf на верхнем уровне не бывает cmd-узлом (только blk)
         elseif head == "return" and not inFunc then
-          errs[#errs+1] = { line = node.line, arg = head, message = "return only inside functions" }
+          errs[#errs+1] = { line = c.line, arg = head, message = "return only inside functions" }
         elseif head == "delete" then
-          local kind2, nm = (splitArgs(node.text)[2] or ""):match("^(%w+)|(.*)|$")
+          local kind2, nm = (splitArgs(text)[2] or ""):match("^(%w+)|(.*)|$")
           if kind2 == "bl" and nm == "b" then
-            errs[#errs+1] = { line = node.line, arg = head, message =
+            errs[#errs+1] = { line = c.line, arg = head, message =
               "base entity cannot be deleted: delete bl|b|" }
           end
         end
-      else
-        local op = node.op
-        if op == "block" then
-          local nm = nameOf("block", node.text)
-          if inBlock then
-            errs[#errs+1] = { line = node.line, arg = op, message = "blocks cannot be nested" }
-          end
-          if nm == "b" then
-            errs[#errs+1] = { line = node.line, arg = op, message = "cannot create block b: it exists" }
-          elseif minus.blocks[nm] then
-            errs[#errs+1] = { line = node.line, arg = op, message =
-              "block name reserved by host: " .. nm }
-          end
-          if not (inBlock or false) then
-            walk(node.body, inFunc, true, depth + 1)
-          end
-        elseif op == "cf" then
-          local nm = nameOf("cf", node.text)
-          if BUILTIN[nm] then
-            errs[#errs+1] = { line = node.line, arg = head, message =
-              "redefinition of builtin command: " .. nm }
-          elseif minus.functions[nm] then
-            errs[#errs+1] = { line = node.line, arg = op, message =
-              "function name reserved by host: " .. nm }
-          end
-          walk(node.body, true, inBlock, depth + 1)
-        elseif op == "createType" or op == "cty" then
-          local nm = nameOf(op, node.text)
-          if minus.types[nm] then
-            errs[#errs+1] = { line = node.line, arg = op, message =
-              "type name reserved by host: " .. nm }
-          end
-          walk(node.body, true, inBlock, depth + 1)
-        elseif op == "co" or op == "createOperation" then
-          local nm = nameOf(op, node.text)
-          if minus.operations[nm] then
-            errs[#errs+1] = { line = node.line, arg = op, message =
-              "operation name reserved by host: " .. nm }
-          end
-          walk(node.body, true, inBlock, depth + 1)
-        else
-          walk(node.body, inFunc, inBlock, depth + 1)
-          if node.els then walk(node.els, inFunc, inBlock, depth + 1) end
-        end
+        pos = pos + 1
       end
     end
   end
-  walk(ast, false, false, 0)
+  staticWalk(cmds, false, false)
   local out = {}
   for _, e in ipairs(errs) do
     out[#out+1] = "Error on line " .. tostring(e.line or 0)
@@ -1881,10 +1934,9 @@ function minus.start(code)
   if not body then body = src; name = "program" end
   local errs = {}
   local cmds = splitCommands(body, line0 or 1, errs)
-  local ast = buildAST(cmds, 1, false, errs)
   I.env = newEnv(name or "program", (kind == "LIBRARY") and "LIBRARY" or "PROGRAM")
   if name then I.namedSrc[name] = src end
-  local ok, res = pcall(execNodes, ast, I.env, { libName = name, locals = {} })
+  local ok, res = pcall(runCmds, cmds, I.env, { libName = name, locals = {} })
   local stopValue = nil
   if not ok then
     return { name = name, output = table.concat(I.out), error = tostring(res), errors = errs }
