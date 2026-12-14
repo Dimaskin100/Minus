@@ -1,0 +1,18 @@
+_MINUS PROGRAM functions
+    cf |greet|;
+        return |Hello, | + |arg| + |!|;
+    end;
+    write function.call |greet| |world|;
+    write | |;
+    cf |double|;
+        return |arg| + |arg|;
+    end;
+    write function.call |double| |21|;
+    write | |;
+    function.get>v|f| |double|;
+    write function.call |f| |5|;
+    write | |;
+    cv |src| = |return | + |42| + |;|;
+    fft |dyn| v|src|;
+    write function.call |dyn| |void|;
+_END_

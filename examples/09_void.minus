@@ -1,0 +1,15 @@
+_MINUS PROGRAM void
+    cv |empty|;
+    write |[|;
+    write |empty|;
+    write |]|;
+    write | |;
+    cv |joined| = |empty| + |end|;
+    write |joined|;
+    write | |;
+    cv |num| = |empty| + |0|;
+    write |num|;
+    write | |;
+    cv |flag| = |empty| + |true|;
+    write |flag|;
+_END_

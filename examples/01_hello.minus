@@ -1,0 +1,10 @@
+_MINUS PROGRAM hello
+    write |Hello, Minus!|;
+    write | |;
+    cv |x| = |2|;
+    cv |y| = |3|;
+    cv |sum| = |x| + |y|;
+    write |sum|;
+    write | |;
+    write |x| * |y| + |1|;
+_END_

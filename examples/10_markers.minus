@@ -1,0 +1,4 @@
+_MINUS PROGRAM markers
+    cv |text| = |a #pipe# b #semi# c|;
+    write |text|;
+_END_

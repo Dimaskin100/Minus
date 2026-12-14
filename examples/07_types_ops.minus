@@ -1,0 +1,24 @@
+_MINUS PROGRAM types_ops
+    createType |point|;
+        cv |px| = |0|;
+        cv |py| = |0|;
+        return |true|;
+    end;
+    cv |p| = point;
+    table.add>vt|p| |px| |7|;
+    write p.v|px|;
+    write | |;
+    write p.v|py|;
+    write | |;
+    co |max|;
+        if |arg1| > |arg2|;
+            return |arg1|;
+        end;
+        return |arg2|;
+    end;
+    cv |m| = |3| max |9|;
+    write |m|;
+    write | |;
+    cv |m2| = |12| max |5|;
+    write |m2|;
+_END_

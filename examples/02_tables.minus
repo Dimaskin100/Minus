@@ -1,0 +1,19 @@
+_MINUS PROGRAM tables
+    ct |fruits| = |apple| |plum| |pear|;
+    table.add>tab|fruits| |cherry|;
+    tab|fruits|^|2|;
+    write | |;
+    write tab|fruits|;
+    write | |;
+    table.free |fruits| |1|;
+    write tab|fruits|;
+    write | |;
+    table.compress |fruits|;
+    write tab|fruits|;
+    write | |;
+    table.get>tab|copy| |fruits|;
+    table.add>tab|copy| |kiwi|;
+    write tab|fruits|;
+    write | |;
+    write tab|copy|;
+_END_

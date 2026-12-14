@@ -1,0 +1,6 @@
+_MINUS PROGRAM if_noscope
+    if |1| = |1|;
+        cv |inner| = |visible|;
+    end;
+    write |inner|;
+_END_

@@ -1,0 +1,8 @@
+_MINUS PROGRAM errors_demo
+    block |b|;
+        cv |x| = |1|;
+    end;
+    return |1|;
+    if |1| = |1|;
+        write |unclosed|;
+_END_

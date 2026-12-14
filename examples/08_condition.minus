@@ -1,0 +1,20 @@
+_MINUS PROGRAM condition
+    cv |a| = |1|;
+    cv |c| = |2|;
+    if |a| = |1| & |c| = |2|;
+        write |both|;
+    end;
+    if |a| = |1| & |c| = |3|;
+        write |no|;
+    else;
+        write |else-path|;
+    end;
+    if |a| = |9| % |c| = |2|;
+        write |or|;
+    end;
+    if |a| /= |c|;
+        write |ne|;
+    end;
+    write | |;
+    write |a| < |c|;
+_END_
