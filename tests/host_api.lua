@@ -400,6 +400,31 @@ _END_
 ]])
 check("транспорт: void ячейка = v||", o == "table:v||, s|c|")
 
+-- 23. Контекстные переменные: name/v|name|, fn/v|fn| (канон Т-5, l.name удалена)
+r, o = run([[
+_MINUS PROGRAM hostapi23
+    write name;
+    write |;|;
+    write v|name|;
+    write |;|;
+    cf |who|;
+        write v|fn|;
+        write |;|;
+    end;
+    who |void|;
+_END_
+]])
+check("контекст: name/v|name|/fn", o == "hostapi23;hostapi23;who;")
+r, o = run([[
+_MINUS PROGRAM hostapi23b
+    write l.name;
+    write |;|;
+    cv |name| = |shadow|;
+    write v|name|;
+_END_
+]])
+check("контекст: l.name -> void, затенение", o == " ;shadow")
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

@@ -1,6 +1,6 @@
 _MINUS LIBRARY mylib
     cv |secret| = |hidden|;
     write |[lib:|;
-    write l.name;
+    write name;
     write |]|;
 _END_

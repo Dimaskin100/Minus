@@ -525,7 +525,13 @@ local function getVar(env, ctx, name)
     if L and L[name] ~= nil then return L[name] end
     if ctx.instance and ctx.instance[name] ~= nil then return ctx.instance[name] end
   end
-  return env.vars[name]
+  local v = env.vars[name]
+  if v ~= nil then return v end
+  -- контекстные переменные (канон Т-5): читаются и голым токеном, и через ссылку;
+  -- глобальное/локальное создание затеняет контекстное
+  if name == "name" then return VText((ctx and ctx.libName) or env.name) end
+  if name == "fn" then return (ctx and ctx.func) and VText(ctx.func) or VOID end
+  return nil
 end
 
 -- резерв хоста minus.commands/types/operations — массивы строк
@@ -811,9 +817,11 @@ local function readWordTerm(env, ctx, word, toks, pos)
     if word == "on" then return ctx and ctx.op and VText(ctx.op) or VOID, pos end
     return VOID, pos -- vn/tn вне контекста чтения
   end
-  if word == "l" or word == "l.name" then
-    return VText((ctx and ctx.libName) or env.name), pos
+  if word == "name" then
+    local v = getVar(env, ctx, "name")
+    return (v ~= nil) and v or VText("name"), pos
   end
+  if word == "l.name" then return VOID, pos end -- форма удалена (Т-5): закон void
   if word == "l.v" or word == "l.tab" then
     local key, np = peekVal()
     if not key then return VOID, pos end
