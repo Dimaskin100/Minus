@@ -425,6 +425,32 @@ _END_
 ]])
 check("контекст: l.name -> void, затенение", o == " ;shadow")
 
+-- 24. tb| — новый вариант tab| (Т-4): полный синоним
+r, o = run([[
+_MINUS PROGRAM hostapi24
+    ct |nums| = |1|, |2|;
+    table.add>tb|nums| |3|;
+    write tb|nums|^|3|;
+    write |;|;
+    write tb|nums|;
+    write |;|;
+    table.get>tb|copy| |nums|;
+    write tb|copy|^|2|;
+    write |;|;
+    textToTable>tb|back| v|packed|;
+_END_
+]])
+check("tb| синоним tab|", o == "3;3;2;")
+minus.onHost = function(cmd) if cmd[2] == "hostRow" then return true, "r1" end return false end
+r, o = run([[
+_MINUS PROGRAM hostapi24b
+    hostRow>tb|rows|;
+    write tb|rows|^|1|;
+_END_
+]])
+check("tb| приёмник хоста", o == "r1")
+minus.onHost = nil
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

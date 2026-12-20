@@ -260,7 +260,7 @@ local function parseTransport(str)
       list[idx] = VSym(unescTrans(body))
     elseif kind == "t" then
       list[idx] = VText(unescTrans(body))
-    elseif kind == "tab" then
+    elseif kind == "tab" or kind == "tb" then
       list[idx] = VTab(parseTransport(body))
     elseif kind == "u" then
       -- дыра: ячейка остаётся пустой (не void)
@@ -884,10 +884,10 @@ local function readWordTerm(env, ctx, word, toks, pos)
     end
     return VOID, np
   end
-  if word == "tab" or word == "tl" or word == "vl" or word == "fl" or word == "bl" then
+  if word == "tab" or word == "tb" or word == "tl" or word == "vl" or word == "fl" or word == "bl" then
     local nm, np = peekVal()
     if not nm then return VOID, pos end
-    if word == "tab" then
+    if word == "tab" or word == "tb" then -- tb| — новый вариант tab| (Т-4)
       local list = getTable(env, ctx, nm)
       local t2 = toks[np]
       if t2 and t2.k == "op" and t2.s == "^" then
@@ -1441,8 +1441,8 @@ local function execCmd(text, env, ctx)
         VText("table:" .. (list and serializeList(list) or "")))
     end
   elseif head == "textToTable" then
-    local dest = text:match("^textToTable>tab|([^|]+)|")
-    local rest = trim(text:match("^textToTable>tab|[^|]+|%s*(.+)$") or "")
+    local dest = text:match("^textToTable>ta?b|([^|]+)|")
+    local rest = trim(text:match("^textToTable>ta?b|[^|]+|%s*(.+)$") or "")
     local src
     local tok = splitArgs(rest)[1]
     local vn = tok and tok:match("^v|(.*)|$")
@@ -1484,7 +1484,7 @@ local function execCmd(text, env, ctx)
       for i, e in ipairs(out) do list[i] = e end
     end
   elseif head == "table.get" then
-    local dest = text:match("^table.get>tab|([^|]+)|")
+    local dest = text:match("^table.get>ta?b|([^|]+)|")
     local ws = splitArgs(afterKeyword(text, "table.get"))
     local src = pipeVal(ws[2])
     if dest and src then
@@ -1500,7 +1500,7 @@ local function execCmd(text, env, ctx)
         end
       end
     end
-  elseif head == "tab" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
+  elseif head == "tab" or head == "tb" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
     -- чтение как команда: безадресное, ничего не делает
   elseif head == "cf" then
     -- cf без тела (штатно обрабатывается как blk); сюда не попадает
@@ -1747,7 +1747,7 @@ end
 local function writeReceiver(env, ctx, target, value)
   if not target then return end
   local kind, name = target:match("^(%w+)|(.*)|$")
-  if (kind == "tab" or kind == "tl") and name then
+  if (kind == "tab" or kind == "tb" or kind == "tl") and name then
     local list = getTable(env, ctx, name)
     if not list then
       declareTable(env, ctx, name, {})
