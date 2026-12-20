@@ -1,0 +1,9 @@
+_MINUS PROGRAM library
+    write name;
+    write | |;
+    add |mylib| |false|;
+    write | |;
+    add |mylib| |true|;
+    write | |;
+    write |secret|;
+_END_

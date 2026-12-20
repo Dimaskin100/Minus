@@ -1,0 +1,10 @@
+_MINUS LIBRARY libfns
+    cv |hidden| = |secret|;
+    cf |libHello|;
+        write |from-lib|;
+    end;
+    cf |peek|;
+        write | |;
+        write |hidden|;
+    end;
+_END_
