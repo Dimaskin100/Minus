@@ -69,10 +69,9 @@ for _, c in ipairs({
   "write","get","if","else","end","for","inf","skip","stop","stopProgram",
   "block","control","createType","cty","co","createOperation","add","delete",
   "return","function.call","function.get","variable.get","variable.control",
-  "table.add","table.del","table.free","table.compress","table.get",
-  "vn","tn","fn","tyn","on","void","true","false","vt","transform",
-  "tableToText","textToTable","table.control","table.addVariable",
-  "table.setVariable","type",
+  "table.add","table.del","table.delete","table.free","table.compress","table.get",
+  "vn","tn","fn","tyn","on","void","true","false","transform",
+  "tableToText","textToTable","table.control","type",
 }) do BUILTIN[c] = true end
 
 -- ===========================================================================
@@ -808,7 +807,6 @@ local function readWordTerm(env, ctx, word, toks, pos)
   if word == "void" or word == "?" then return VOID, pos end
   if word == "true" then return VBool(true), pos end
   if word == "false" then return VBool(false), pos end
-  if word == "vt" then return VVt({}), pos end
   if word == "vn" or word == "tn" or word == "fn" or word == "bn"
      or word == "tyn" or word == "on" then
     if word == "fn" then return ctx and ctx.func and VText(ctx.func) or VOID, pos end
@@ -1228,7 +1226,14 @@ local function afterKeyword(text, kw)
   return trim(text:sub(#kw + 1))
 end
 
-local function declareFunction(env, ctx, name, body, forceLocal)
+-- исходник функции из тела-очереди: команды с ";" — для function.get и fft-roundtrip
+local function bodySrc(body)
+  local parts = {}
+  for _, c in ipairs(body or {}) do parts[#parts+1] = c.text end
+  return table.concat(parts, ";\n")
+end
+
+local function declareFunction(env, ctx, name, body, forceLocal, src)
   if isReservedFor(env, "func", name) then return end
   if name:match("^l%.") and not forceLocal then
     local lname = name:match("^l%.cf%s*(.+)$") or name:match("^l%.(.+)$")
@@ -1236,7 +1241,7 @@ local function declareFunction(env, ctx, name, body, forceLocal)
       ctx.localFuncs = ctx.localFuncs or {}
       if ctx.localFuncs[lname] == nil then
         ctx.localFuncs[lname] = { body = body, declBlock = ctx and ctx.declBlock,
-                                  lib = ctx and ctx.libName }
+                                  lib = ctx and ctx.libName, src = src or bodySrc(body) }
       end
     end
     return
@@ -1246,13 +1251,13 @@ local function declareFunction(env, ctx, name, body, forceLocal)
     ctx.localFuncs = ctx.localFuncs or {}
     if ctx.localFuncs[name] == nil then
       ctx.localFuncs[name] = { body = body, declBlock = ctx and ctx.declBlock,
-                               lib = ctx and ctx.libName }
+                               lib = ctx and ctx.libName, src = src or bodySrc(body) }
     end
     return
   end
   if env.funcs[name] == nil then
     env.funcs[name] = { body = body, declBlock = blk or ctx and ctx.declBlock,
-                        lib = ctx and ctx.libName }
+                        lib = ctx and ctx.libName, src = src or bodySrc(body) }
   end
 end
 
@@ -1376,16 +1381,6 @@ local function execCmd(text, env, ctx)
       local v = evalExprStr(env, ctx, rest)
       declareVar(env, ctx, dest, VText(v and v.t or "void"))
     end
-  elseif head == "table.addVariable" or head == "table.setVariable" then
-    local ws = splitArgs(afterKeyword(text, head))
-    local nm = refName(ws[1])
-    local obj = nm and getVar(env, ctx, nm)
-    if obj and obj.t == "vt" and ws[2] then
-      local key = pipeVal(ws[2]) or valToStr(evalSingle(env, ctx, ws[2]))
-      if key and key ~= "" and ws[3] then
-        obj.v[key] = evalSingle(env, ctx, ws[3])
-      end
-    end
   elseif head == "ct" then
     local rest = afterKeyword(text, "ct")
     local nameTok, r = nextTokStr(rest)
@@ -1407,21 +1402,6 @@ local function execCmd(text, env, ctx)
     local rest = text:match("^table.add>%w+|[^|]+|%s*(.+)$")
     if kind and name and rest then
       local v = evalExprStr(env, ctx, rest)
-      if kind == "vt" then
-        local keyV = v
-        -- table.add>vt|m| |key| |value| — два аргумента
-        local ws = splitArgs(rest)
-        if #ws >= 2 then
-          local key = pipeVal(ws[1]) or valToStr(evalExprStr(env, ctx, ws[1]))
-          local val = evalExprStr(env, ctx, table.concat(ws, " ", 2))
-          local cur = getVar(env, ctx, name)
-          if cur and cur.t == "vt" then cur.v[key] = val end
-          return
-        end
-        local cur = getVar(env, ctx, name)
-        if cur and cur.t == "vt" and keyV then cur.v[valToStr(keyV)] = VBool(true) end
-        return
-      end
       local list = getTable(env, ctx, name)
       if list then
         if v and v.t == "tl" then
@@ -1463,6 +1443,19 @@ local function execCmd(text, env, ctx)
     local list = name and getTable(env, ctx, name)
     local idx = idxT and tonumber_str(valToStr(evalSingle(env, ctx, idxT)))
     if list and idx then list[idx] = nil end -- дыра: индексы не сдвигаются
+  elseif head == "table.delete" then
+    -- удаление со сдвигом: плотно, индексы после удаляемого сдвигаются влево
+    local ws = splitArgs(afterKeyword(text, "table.delete"))
+    local name, idxT = pipeVal(ws[1]), ws[2]
+    local list = name and getTable(env, ctx, name)
+    local idx = idxT and tonumber_str(valToStr(evalSingle(env, ctx, idxT)))
+    if list and idx then
+      local maxI = tabMax(list)
+      if idx >= 1 and idx <= maxI then
+        for i = idx, maxI - 1 do list[i] = list[i + 1] end
+        list[maxI] = nil
+      end
+    end
   elseif head == "table.free" then
     local ws = splitArgs(afterKeyword(text, "table.free"))
     local name, idxT = pipeVal(ws[1]), ws[2]
@@ -1484,21 +1477,14 @@ local function execCmd(text, env, ctx)
       for i, e in ipairs(out) do list[i] = e end
     end
   elseif head == "table.get" then
-    local dest = text:match("^table.get>ta?b|([^|]+)|")
+    -- таблица по имени возвращается как текст (формат транспорта); приёмник — только v|
+    local dest = text:match("^table.get>v|([^|]+)|")
     local ws = splitArgs(afterKeyword(text, "table.get"))
     local src = pipeVal(ws[2])
     if dest and src then
       local list = getTable(env, ctx, src)
-      if list then
-        local copy = copyList(list)
-        local blk, key = dest:match("^(%w+)%.(%w+)$")
-        if blk then
-          local B = getBlockData(env, blk)
-          if B then B.tabs[key] = copy end
-        else
-          env.tabs[dest] = copy
-        end
-      end
+      declareVar(env, ctx, dest,
+        VText("table:" .. (list and serializeList(list) or "")))
     end
   elseif head == "tab" or head == "tb" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
     -- чтение как команда: безадресное, ничего не делает
@@ -1513,7 +1499,7 @@ local function execCmd(text, env, ctx)
       local srctext = src and valToStr(src) or ""
       local errs2 = {}
       local cmds2 = splitCommands(srctext, 1, errs2)
-      declareFunction(env, ctx, name, cmds2)
+      declareFunction(env, ctx, name, cmds2, nil, srctext)
     end
   elseif head == "function.call" then
     local ws = splitArgs(afterKeyword(text, "function.call"))
@@ -1539,10 +1525,14 @@ local function execCmd(text, env, ctx)
       callFunction(env, ctx, name, args)
     end
   elseif head == "function.get" then
+    -- исходный код функции по имени (как text); круговой ход function.get -> fft
     local dest = text:match("^function.get>v|([^|]+)|")
     local ws = splitArgs(afterKeyword(text, "function.get"))
     local name = pipeVal(ws[2])
-    if dest and name then declareVar(env, ctx, dest, VFuncRef(name)) end
+    if dest and name then
+      local f = env.funcs[name]
+      declareVar(env, ctx, dest, VText(f and f.src or ""))
+    end
   elseif head == "write" then
     local rest = afterKeyword(text, "write")
     if rest ~= "" then
@@ -1669,7 +1659,7 @@ local function declareBlk(head, text, body, llocal, env, ctx)
       local t = src and valToStr(src) or ""
       local errs = {}
       local fcmds = splitCommands(t, 1, errs)
-      declareFunction(env, ctx, name, fcmds, llocal)
+      declareFunction(env, ctx, name, fcmds, llocal, t)
     end
   elseif head == "block" then
     local name = pipeVal(splitArgs(afterKeyword(text, "block"))[1])

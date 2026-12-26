@@ -283,7 +283,7 @@ check("safeArgument (расшифровка link)",
 minus.onHost = nil
 minus.safeArgument(nil)
 
--- 15. cty возвращает произвольное значение (не только vt-поля)
+-- 15. cty возвращает произвольное значение (а return |true|; — маркер полей)
 r, o = run([[
 _MINUS PROGRAM hostapi15
     cty |double|;
@@ -434,13 +434,11 @@ _MINUS PROGRAM hostapi24
     write |;|;
     write tb|nums|;
     write |;|;
-    table.get>tb|copy| |nums|;
-    write tb|copy|^|2|;
-    write |;|;
-    textToTable>tb|back| v|packed|;
+    table.get>v|snap| |nums|;
+    write v|snap|;
 _END_
 ]])
-check("tb| синоним tab|", o == "3;3;2;")
+check("tb| синоним tab|", o == "3;3;table:n|1|, n|2|, n|3|")
 minus.onHost = function(cmd) if cmd[2] == "hostRow" then return true, "r1" end return false end
 r, o = run([[
 _MINUS PROGRAM hostapi24b
@@ -450,6 +448,71 @@ _END_
 ]])
 check("tb| приёмник хоста", o == "r1")
 minus.onHost = nil
+
+-- 25. P0: table.delete — удаление со сдвигом (плотно), table.del — с дырой
+r, o = run([[
+_MINUS PROGRAM hostapi25
+    ct |xs| = |a|, |b|, |c|, |d|;
+    table.delete |xs| |2|;
+    write tab|xs|;
+    write |;|;
+    write tab|xs|^|2|;
+    write |;|;
+    ct |ys| = |a|, |b|, |c|, |d|;
+    table.del |ys| |2|;
+    write tab|ys|;
+    write |;|;
+    write tab|ys|^|2|;
+    write |;|;
+    write tab|ys|^|4|;
+    write |;|;
+    table.compress |ys|;
+    write tab|ys|;
+    write |;|;
+    write tab|ys|^|2|;
+_END_
+]])
+check("table.delete со сдвигом / table.del с дырой", o == "3;c;4; ;d;3;c")
+
+-- 26. P0: function.get возвращает КОД функции; roundtrip function.get -> fft
+r, o = run([[
+_MINUS PROGRAM hostapi26
+    cf |double|;
+        return |arg| _+_ |arg|;
+    end;
+    function.get>v|code| |double|;
+    write v|code|;
+    write |;|;
+    fft |restored| v|code|;
+    write function.call |restored| |21|;
+_END_
+]])
+check("function.get: код + roundtrip fft", o == "return |arg| _+_ |arg|;42")
+
+-- 27. P0: table.get — таблица текстом, приёмник только v|
+r, o = run([[
+_MINUS PROGRAM hostapi27
+    ct |xs| = |1|, |2|;
+    table.get>v|snap| |xs|;
+    write v|snap|;
+    write |;|;
+    textToTable>tb|back| v|snap|;
+    write tb|back|^|2|;
+_END_
+]])
+check("table.get текстом + roundtrip", o == "table:n|1|, n|2|;2")
+
+-- 28. P0: vt удалён — формы невалидны, рантайм молчит
+r, o = run([[
+_MINUS PROGRAM hostapi28
+    cv |m| = vt;
+    write v|m|;
+    write |;|;
+    table.addVariable vt|m|, |k|, |v|;
+    write |ok|;
+_END_
+]])
+check("vt удалён (молча)", o == "vt;ok")
 
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)

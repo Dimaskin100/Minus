@@ -10,7 +10,8 @@ _MINUS PROGRAM functions
     write function.call |double| |21|;
     write | |;
     function.get>v|f| |double|;
-    write function.call |f| |5|;
+    fft |again| v|f|;
+    write function.call |again| |5|;
     write | |;
     cv |src| = |return | _+_ |42| _+_ |;|;
     fft |dyn| v|src|;

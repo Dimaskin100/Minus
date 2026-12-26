@@ -15,7 +15,11 @@ _MINUS PROGRAM tables
     write | |;
     write tab|fruits|;
     write | |;
-    table.get>tab|copy| |fruits|;
-    table.add>tab|copy| |kiwi|;
-    write tab|copy|;
+    table.get>v|snapshot| |fruits|;
+    write v|snapshot|;
+    write | |;
+    table.delete |fruits| |1|;
+    write tab|fruits|^|1|;
+    write | |;
+    write tab|fruits|;
 _END_
