@@ -387,7 +387,7 @@ _MINUS PROGRAM hostapi21
 _END_
 ]])
 check("транспорт: заголовок + дыры",
-  o == "table:n|1|, u||, n|3| 1   3")
+  o == "table number|1|, void, number|3| 1   3")
 
 -- 22. Дыра и void различаются в транспорте (del vs free)
 r, o = run([[
@@ -398,7 +398,7 @@ _MINUS PROGRAM hostapi22
     write v|s|;
 _END_
 ]])
-check("транспорт: void ячейка = v||", o == "table:v||, s|c|")
+check("транспорт: void ячейка = void", o == "table void, symbol|c|")
 
 -- 23. Контекстные переменные: name/v|name|, fn/v|fn| (канон Т-5, l.name удалена)
 r, o = run([[
@@ -438,7 +438,7 @@ _MINUS PROGRAM hostapi24
     write v|snap|;
 _END_
 ]])
-check("tb| синоним tab|", o == "3;3;table:n|1|, n|2|, n|3|")
+check("tb| синоним tab|", o == "3;3;table number|1|, number|2|, number|3|")
 minus.onHost = function(cmd) if cmd[2] == "hostRow" then return true, "r1" end return false end
 r, o = run([[
 _MINUS PROGRAM hostapi24b
@@ -500,7 +500,7 @@ _MINUS PROGRAM hostapi27
     write tb|back|^|2|;
 _END_
 ]])
-check("table.get текстом + roundtrip", o == "table:n|1|, n|2|;2")
+check("table.get текстом + roundtrip", o == "table number|1|, number|2|;2")
 
 -- 28. P0: vt удалён — формы невалидны, рантайм молчит
 r, o = run([[
@@ -513,6 +513,19 @@ _MINUS PROGRAM hostapi28
 _END_
 ]])
 check("vt удалён (молча)", o == "vt;ok")
+
+-- 29. Вложенность таблиц запрещена: table.add таблицы в таблицу даёт void
+r, o = run([[
+_MINUS PROGRAM hostapi29
+    ct |inner| = |1|;
+    ct |outer| = |x|;
+    table.add>tab|outer| tl|inner|;
+    write tab|outer|;
+    write |;|;
+    write tab|outer|^|2|;
+_END_
+]])
+check("вложенность запрещена (void)", o == "2; ")
 
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)

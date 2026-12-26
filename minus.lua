@@ -203,12 +203,13 @@ end
 
 local function serializeVal(v)
   local t = v and v.t or "void"
-  if t == "number" then return "n|" .. numToStr(v.v) .. "|"
-  elseif t == "bool" then return "b|" .. tostring(v.v) .. "|"
-  elseif t == "symbol" then return "s|" .. escTrans(valToStr(v)) .. "|"
-  elseif t == "text" then return "t|" .. escTrans(valToStr(v)) .. "|"
-  elseif t == "table" then return "tab|" .. serializeList(v.v) .. "|"
-  else return "v||" end
+  -- формат таблиц (вердикт владельца): number|0|, text| |, bool|false|,
+  -- symbol| |, void; дыра — void; вложенность запрещена (таблица -> void)
+  if t == "number" then return "number|" .. numToStr(v.v) .. "|"
+  elseif t == "bool" then return "bool|" .. tostring(v.v) .. "|"
+  elseif t == "symbol" then return "symbol|" .. escTrans(valToStr(v)) .. "|"
+  elseif t == "text" then return "text|" .. escTrans(valToStr(v)) .. "|"
+  else return "void" end
 end
 
 function serializeList(list)
@@ -219,8 +220,7 @@ function serializeList(list)
     if type(k) == "number" and k > maxI then maxI = k end
   end
   for i = 1, maxI do
-    -- дыра (table.del) — u||; значение void (table.free) — v||: разные вещи
-    parts[#parts+1] = list[i] == nil and "u||" or serializeVal(list[i])
+    parts[#parts+1] = serializeVal(list[i]) -- дыра и void в транспорте неразличимы
   end
   return table.concat(parts, ", ")
 end
@@ -248,23 +248,21 @@ end
 local function parseTransport(str)
   local list = {}
   local idx = 0
-  for _, item in ipairs(splitTransport(str:match("^table:(.*)$") or str)) do
-    local kind, body = item:match("^(%a+)|(.*)|$")
+  -- заголовок table (с пробелом) или прежний table: — для совместимости чтения
+  local body = str:match("^table%s+(.*)$") or str:match("^table:(.*)$") or str
+  for _, item in ipairs(splitTransport(body)) do
+    local kind, val = item:match("^(%a+)|(.*)|$")
     idx = idx + 1
-    if kind == "n" then
-      list[idx] = VNum(tonumber(body) or 0)
-    elseif kind == "b" then
-      list[idx] = VBool(body == "true")
-    elseif kind == "s" then
-      list[idx] = VSym(unescTrans(body))
-    elseif kind == "t" then
-      list[idx] = VText(unescTrans(body))
-    elseif kind == "tab" or kind == "tb" then
-      list[idx] = VTab(parseTransport(body))
-    elseif kind == "u" then
-      -- дыра: ячейка остаётся пустой (не void)
+    if kind == "number" then
+      list[idx] = VNum(tonumber(val) or 0)
+    elseif kind == "bool" then
+      list[idx] = VBool(val == "true")
+    elseif kind == "symbol" then
+      list[idx] = VSym(unescTrans(val))
+    elseif kind == "text" then
+      list[idx] = VText(unescTrans(val))
     else
-      list[idx] = VOID
+      list[idx] = VOID -- void (в т.ч. дыра) и всё нераспознанное
     end
   end
   return list
@@ -1408,6 +1406,7 @@ local function execCmd(text, env, ctx)
           local inner = getTable(env, ctx, v.v)
           v = inner and VTab(copyList(inner)) or VOID
         end
+        if v and v.t == "table" then v = VOID end -- вложенность запрещена (вердикт)
         list[#list+1] = v
       end
     end
@@ -1418,7 +1417,7 @@ local function execCmd(text, env, ctx)
     local list = nm and getTable(env, ctx, nm)
     if dest then
       declareVar(env, ctx, dest,
-        VText("table:" .. (list and serializeList(list) or "")))
+        VText("table " .. (list and serializeList(list) or "")))
     end
   elseif head == "textToTable" then
     local dest = text:match("^textToTable>ta?b|([^|]+)|")
@@ -1484,7 +1483,7 @@ local function execCmd(text, env, ctx)
     if dest and src then
       local list = getTable(env, ctx, src)
       declareVar(env, ctx, dest,
-        VText("table:" .. (list and serializeList(list) or "")))
+        VText("table " .. (list and serializeList(list) or "")))
     end
   elseif head == "tab" or head == "tb" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
     -- чтение как команда: безадресное, ничего не делает
