@@ -1,1 +1,1 @@
-plum 4   4 plum 3 table text|plum|, text|pear|, text|cherry| pear 2
+plum 4   4 plum 3 minusTable text|plum|, text|pear|, text|cherry|; plum 3 pear pear 2

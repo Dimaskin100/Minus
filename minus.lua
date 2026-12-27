@@ -65,7 +65,7 @@ end
 
 local BUILTIN = {}
 for _, c in ipairs({
-  "cv","set","ct","tab","tl","fl","vl","bl","cf","fft","bn","b",
+  "cv","set","ct","tl","fl","vl","bl","cf","fft","bn","b",
   "write","get","if","else","end","for","inf","skip","stop","stopProgram",
   "block","control","createType","cty","co","createOperation","add","delete",
   "return","function.call","function.get","variable.get","variable.control",
@@ -77,7 +77,7 @@ for _, c in ipairs({
 -- ===========================================================================
 -- Значения
 --   типы: text, number, bool, symbol, void; ссылки: vl/tl/fl/bl;
---   vt (ассоциативная таблица), table (копия списка)
+--   table (копия списка); inst — экземпляр cty (поля во внутреннем контейнере)
 -- ===========================================================================
 
 local VOID = { t = "void" }
@@ -90,7 +90,7 @@ local function VTabRef(n) return { t = "tl",     v = n } end
 local function VFuncRef(n)return { t = "fl",     v = n } end
 local function VBlkRef(n) return { t = "bl",     v = n } end
 local function VTab(list) return { t = "table",  v = list } end
-local function VVt(map)   return { t = "vt",     v = map } end
+local function VInst(map, tn) return { t = "inst", v = map, tn = tn } end
 
 local function utf8len(s)
   local _, n = s:gsub("[\0-\127\194-\253][\128-\191]*", "")
@@ -147,15 +147,8 @@ local function valToStr(v)
     end
     return "{" .. table.concat(parts, " ") .. "}"
   end
-  if t == "vt" then
-    local keys = {}
-    for k in pairs(v.v) do keys[#keys+1] = k end
-    table.sort(keys)
-    local parts = {}
-    for _, k in ipairs(keys) do
-      parts[#parts+1] = k .. "=" .. valToStr(v.v[k])
-    end
-    return "{" .. table.concat(parts, "; ") .. "}"
+  if t == "inst" then
+    return v.tn or "inst" -- поля экземпляра снаружи не видны: только имя типа
   end
   if t == "tl" then return "tl|" .. v.v .. "|" end
   if t == "fl" then return "fl|" .. v.v .. "|" end
@@ -245,11 +238,19 @@ local function splitTransport(str)
   return items
 end
 
+-- автопарсер (вердикт владельца): распознавание — маркер minusTable в начале
+-- и завершающий ; ; дыра и void в транспорте неразличимы, вложенность запрещена
+local function isMinusTable(str)
+  if type(str) ~= "string" then return false end
+  local t = tstrip(str)
+  return t:match("^minusTable%s") ~= nil and t:match(";%s*$") ~= nil
+end
+
 local function parseTransport(str)
   local list = {}
   local idx = 0
-  -- заголовок table (с пробелом) или прежний table: — для совместимости чтения
-  local body = str:match("^table%s+(.*)$") or str:match("^table:(.*)$") or str
+  local body = str:match("^minusTable%s+(.*)$") or str
+  body = body:gsub("%s*;%s*$", "")
   for _, item in ipairs(splitTransport(body)) do
     local kind, val = item:match("^(%a+)|(.*)|$")
     idx = idx + 1
@@ -574,8 +575,13 @@ end
 local function declareVar(env, ctx, name, value)
   if isReservedFor(env, "cmd", name) then return end
   if name:match("^l%.") then
+    -- канон локальности: l. внутри блока — поле блока, вне блока — несуществующее
     local lname = name:match("^l%.cv%s*(.+)$") or name:match("^l%.(.+)$")
-    if lname then ensureLocals(ctx)[lname] = value end
+    if lname then
+      local lblk = ctx and (ctx.inBlockDecl or ctx.declBlock)
+      local B = lblk and getBlockData(env, lblk)
+      if B and B.vars[lname] == nil then B.vars[lname] = value end
+    end
     return
   end
   local blk, key = name:match("^(%w+)%.(%w+)$")
@@ -596,19 +602,18 @@ local function declareVar(env, ctx, name, value)
     if cur == nil or cur == VOID then ctx.instance[name] = value end
     return
   end
-  if ctx and ctx.func then
-    ensureLocals(ctx)[name] = value -- cv в теле функции — локальное
-    return
-  end
+  -- cv в теле функции — глобал (тело функции — место исполнения, не рождения)
   if env.vars[name] == nil then env.vars[name] = value end -- сначала delete
 end
 local function declareTable(env, ctx, name, list)
   if isReservedFor(env, "tab", name) then return end
   if name:match("^l%.") then
+    -- l.ct внутри блока — таблица блока; вне блока — несуществующее
     local lname = name:match("^l%.ct%s*(.+)$") or name:match("^l%.(.+)$")
     if lname then
-      ctx.localTabs = ctx.localTabs or {}
-      if ctx.localTabs[lname] == nil then ctx.localTabs[lname] = list end
+      local lblk = ctx and (ctx.inBlockDecl or ctx.declBlock)
+      local B = lblk and getBlockData(env, lblk)
+      if B and B.tabs[lname] == nil then B.tabs[lname] = list end
     end
     return
   end
@@ -700,23 +705,28 @@ local callCustomOp -- форвард: определён в разделе фу�
 local function applyOp(env, op, a, b)
   if op == "+" then
     if a.t == "number" and b.t == "number" then return VNum(a.v + b.v) end
-    if (a.t == "number" and b.t == "void") or (a.t == "void" and b.t == "number") then
-      local x = (a.t == "number") and a.v or 0
-      local y = (b.t == "number") and b.v or 0
-      return VNum(x + y)
+    -- void в арифметике = 0 (вердикт владельца): void _+_ 5 = 5, void _+_ |т| = "0т"
+    local function num0(v)
+      if v.t == "void" then return 0 end
+      if v.t == "number" then return v.v end
+      return tonumber_str(valToStr(v)) or tonumber(valToStr(v))
     end
-    local sa = valToStr(transformVoid(a, b))
-    local sb = valToStr(transformVoid(b, a))
-    return VText(sa .. sb)
+    local na, nb = num0(a), num0(b)
+    if na and nb then return VNum(na + nb) end
+    local function s0(v)
+      if v.t == "void" then return "0" end
+      return valToStr(v)
+    end
+    return VText(s0(a) .. s0(b))
   elseif op == "-" or op == "*" or op == "/" then
-    local function toNum(v, other)
-      v = transformVoid(v, other)
+    local function toNum(v)
+      if v.t == "void" then return 0 end -- void в арифметике = 0
       if v.t == "number" then return v.v end
       if v.t == "bool" then return v.v and 1 or 0 end
       local n = tonumber_str(valToStr(v)) or tonumber(valToStr(v))
       return n or 0
     end
-    local x, y = toNum(a, b), toNum(b, a)
+    local x, y = toNum(a), toNum(b)
     if op == "-" then return VNum(x - y) end
     if op == "*" then return VNum(x * y) end
     if y == 0 then return VNum(0) end
@@ -765,7 +775,7 @@ local function applyOp(env, op, a, b)
   return callCustomOp(env, nil, op, a, b)
 end
 
--- чтение по термину-слову: tab/tl/fl/vl/bl, name.v|key|, name.tab|key|,
+-- чтение по термину-слову: tb/tl/fl/vl/bl, name.v|key|, name.tab|key|,
 -- b./l., vn/tn/fn/bn/tyn/on, true/false/void, числа
 local instantiateType -- форвард: определён в разделе типов
 
@@ -819,14 +829,18 @@ local function readWordTerm(env, ctx, word, toks, pos)
   end
   if word == "l.name" then return VOID, pos end -- форма удалена (Т-5): закон void
   if word == "l.v" or word == "l.tab" then
+    -- l. внутри блока — синоним b. (поля блока); вне блока — несуществующее -> void
     local key, np = peekVal()
     if not key then return VOID, pos end
-    if word == "l.v" then
-      local v = ctx and ctx.locals and ctx.locals[key]
-      return (v ~= nil) and v or VOID, np
+    local lblk = ctx and (ctx.inBlockDecl or ctx.declBlock)
+    local B = lblk and getBlockData(env, lblk)
+    if B then
+      if word == "l.v" then
+        if B.vars[key] ~= nil then return B.vars[key], np end
+      else
+        if B.tabs[key] then return VTab(copyList(B.tabs[key])), np end
+      end
     end
-    local list = ctx and ctx.localTabs and ctx.localTabs[key]
-    if list then return VTab(copyList(list)), np end
     return VOID, np
   end
   if word == "b" then
@@ -868,22 +882,22 @@ local function readWordTerm(env, ctx, word, toks, pos)
         end
       end
     end
-    -- vt-поле: value.v|key|
+    -- поле экземпляра cty: value.v|key|
     if key then
       local base
       if prefix == "l" then base = nil
       else base = getVar(env, ctx, prefix) end
-      if base and base.t == "vt" then
+      if base and base.t == "inst" then
         local v = base.v[key]
         return (v ~= nil) and v or VOID, np
       end
     end
     return VOID, np
   end
-  if word == "tab" or word == "tb" or word == "tl" or word == "vl" or word == "fl" or word == "bl" then
+  if word == "tb" or word == "tl" or word == "vl" or word == "fl" or word == "bl" then
     local nm, np = peekVal()
     if not nm then return VOID, pos end
-    if word == "tab" or word == "tb" then -- tb| — новый вариант tab| (Т-4)
+    if word == "tb" then -- tb| — каноническая форма; tab| вычеркнут (вердикт владельца)
       local list = getTable(env, ctx, nm)
       local t2 = toks[np]
       if t2 and t2.k == "op" and t2.s == "^" then
@@ -902,7 +916,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
           return (e ~= nil) and e or VOID, np2
         end
       end
-      if list then return VNum(tabMax(list)), np end -- tab|имя| без индекса — длина
+      if list then return VNum(tabMax(list)), np end -- tb|имя| без индекса — длина
       return VNum(0), np
     elseif word == "tl" then
       return VTabRef(nm), np
@@ -1090,7 +1104,7 @@ function callCustomOp(env, ctx, name, a, b)
       if type(r) == "table" and r.t then return r end
       if type(r) == "number" then return VNum(r) end
       if type(r) == "boolean" then return VBool(r) end
-      if type(r) == "table" then return VVt(r) end
+      if type(r) == "table" then return VInst(r, nil) end
       return VText(tostring(r))
     end
   end
@@ -1099,6 +1113,11 @@ end
 
 function callFunction(env, ctx, name, args)
   local f = env.funcs[name]
+  if not f then
+    local blk, fn = name:match("^(%w+)%.(%w+)$")
+    local B = blk and env.blocks[blk]
+    if B and B.funcs and B.funcs[fn] then f = B.funcs[fn] end
+  end
   local fenv = env
   if not f then
     local v = getVar(env, ctx, name)
@@ -1153,15 +1172,15 @@ local function collectTypeFields(body)
 end
 
 -- V-значение из Lua-значения (для полей типов от хоста)
-local function vFromLua(x)
+local function vFromLua(x, tn)
   if type(x) == "number" then return VNum(x) end
   if type(x) == "boolean" then return VBool(x) end
   if type(x) == "string" then return VText(x) end
   if type(x) == "table" and x.t then return x end
   if type(x) == "table" then
     local m = {}
-    for k, v in pairs(x) do m[k] = vFromLua(v) end
-    return VVt(m)
+    for k, v in pairs(x) do m[k] = vFromLua(v, tn) end
+    return VInst(m, tn)
   end
   return VOID
 end
@@ -1184,12 +1203,12 @@ instantiateType = function(env, ctx, name, args)
       local v = I.signal.value
       I.signal = nil
       if v and v.t == "bool" and v.v == true then
-        return VVt(map) -- return |true|; — маркер завершения: поля в vt
+        return VInst(map, name) -- return |true|; — маркер завершения: поля в экземпляре
       end
       return v or VOID -- cty возвращает любое вычисленное значение
     end
     I.signal = nil
-    return VVt(map)
+    return VInst(map, name)
   end
   local tfn = getMinusTypeFn()
   if tfn then
@@ -1198,8 +1217,8 @@ instantiateType = function(env, ctx, name, args)
       { blk or (ctx and ctx.declBlock) or "", nm or name }, args or {})
     if ok and type(map) == "table" then
       local norm = {}
-      for k, v in pairs(map) do norm[k] = vFromLua(v) end
-      return VVt(norm)
+      for k, v in pairs(map) do norm[k] = vFromLua(v, name) end
+      return VInst(norm, name)
     end
     return nil -- тип не опознан хостом: закон void
   end
@@ -1214,7 +1233,7 @@ local function pipeVal(w)
   if not w then return nil end
   return w:match("^|(.*)|$")
 end
--- имя сущности из токена: |имя|, v|имя|, tab|имя|, tl|имя|, vt|имя|, plain
+-- имя сущности из токена: |имя|, v|имя|, tb|имя|, tl|имя|, plain
 local function refName(tok)
   if not tok then return nil end
   return pipeVal(tok) or tok:match("^%w+|(.*)|$") or (tok:match("^%w+$") and tok) or nil
@@ -1234,22 +1253,34 @@ end
 local function declareFunction(env, ctx, name, body, forceLocal, src)
   if isReservedFor(env, "func", name) then return end
   if name:match("^l%.") and not forceLocal then
+    -- l.cf внутри блока — функция блока; вне блока l. несуществующее — молча
     local lname = name:match("^l%.cf%s*(.+)$") or name:match("^l%.(.+)$")
     if lname then
-      ctx.localFuncs = ctx.localFuncs or {}
-      if ctx.localFuncs[lname] == nil then
-        ctx.localFuncs[lname] = { body = body, declBlock = ctx and ctx.declBlock,
-                                  lib = ctx and ctx.libName, src = src or bodySrc(body) }
+      local lblk = ctx and (ctx.inBlockDecl or ctx.declBlock)
+      local B = lblk and getBlockData(env, lblk)
+      if B then
+        B.funcs = B.funcs or {}
+        if B.funcs[lname] == nil then
+          B.funcs[lname] = { body = body, declBlock = lblk,
+                             lib = ctx and ctx.libName, src = src or bodySrc(body) }
+        end
       end
     end
     return
   end
   local blk = name:match("^(%w+)%.")
   if forceLocal then
-    ctx.localFuncs = ctx.localFuncs or {}
-    if ctx.localFuncs[name] == nil then
-      ctx.localFuncs[name] = { body = body, declBlock = ctx and ctx.declBlock,
-                               lib = ctx and ctx.libName, src = src or bodySrc(body) }
+    -- l.cf-форма: внутри блока — функция блока, вне блока — несуществующее (молча)
+    local lblk = ctx and ctx.inBlockDecl
+    if lblk then
+      local B = getBlockData(env, lblk)
+      if B then
+        B.funcs = B.funcs or {}
+        if B.funcs[name] == nil then
+          B.funcs[name] = { body = body, declBlock = lblk,
+                            lib = ctx and ctx.libName, src = src or bodySrc(body) }
+        end
+      end
     end
     return
   end
@@ -1270,6 +1301,7 @@ local function execCmd(text, env, ctx)
   I.currentCmd = head
 
   if head == "cv" then
+    local fromL = (firstWord(text) or ""):match("^l%.") ~= nil
     local rest = afterKeyword(text, "cv")
     local nameTok, r = nextTokStr(rest)
     local name = pipeVal(nameTok)
@@ -1279,6 +1311,9 @@ local function execCmd(text, env, ctx)
         local nv = getVar(env, ctx, vn)
         name = nv and valToStr(nv) or nil
       end
+    end
+    if name and fromL and not (ctx and (ctx.inBlockDecl or ctx.declBlock)) then
+      return -- l.cv вне блока — несуществующее: молча (канон локальности)
     end
     if name then
       r = trim(r or "")
@@ -1377,7 +1412,8 @@ local function execCmd(text, env, ctx)
     local rest = text:match("^type>v|[^|]+|%s*(.+)$")
     if dest and rest then
       local v = evalExprStr(env, ctx, rest)
-      declareVar(env, ctx, dest, VText(v and v.t or "void"))
+      local tn = v and ((v.t == "inst" and v.tn) or v.t) or "void"
+      declareVar(env, ctx, dest, VText(tn))
     end
   elseif head == "ct" then
     local rest = afterKeyword(text, "ct")
@@ -1396,8 +1432,8 @@ local function execCmd(text, env, ctx)
       declareTable(env, ctx, name, list)
     end
   elseif head == "table.add" then
-    local kind, name = text:match("^table.add>(%w+)|([^|]+)|")
-    local rest = text:match("^table.add>%w+|[^|]+|%s*(.+)$")
+    local kind, name = text:match("^table.add>(t[bl])|([^|]+)|")
+    local rest = text:match("^table.add>t[bl]|[^|]+|%s*(.+)$")
     if kind and name and rest then
       local v = evalExprStr(env, ctx, rest)
       local list = getTable(env, ctx, name)
@@ -1417,11 +1453,11 @@ local function execCmd(text, env, ctx)
     local list = nm and getTable(env, ctx, nm)
     if dest then
       declareVar(env, ctx, dest,
-        VText("table " .. (list and serializeList(list) or "")))
+        VText("minusTable " .. (list and serializeList(list) or "") .. ";"))
     end
   elseif head == "textToTable" then
-    local dest = text:match("^textToTable>ta?b|([^|]+)|")
-    local rest = trim(text:match("^textToTable>ta?b|[^|]+|%s*(.+)$") or "")
+    local dest = text:match("^textToTable>tb|([^|]+)|")
+    local rest = trim(text:match("^textToTable>tb|[^|]+|%s*(.+)$") or "")
     local src
     local tok = splitArgs(rest)[1]
     local vn = tok and tok:match("^v|(.*)|$")
@@ -1432,7 +1468,8 @@ local function execCmd(text, env, ctx)
       src = pipeVal(tok) or ""
     end
     if dest then
-      local list = parseTransport(src)
+      -- те же условия распознавания, что у автопарсера: маркер minusTable + ;
+      local list = isMinusTable(src) and parseTransport(src) or {}
       env.tabs[dest] = list
       if ctx and ctx.localTabs then ctx.localTabs[dest] = nil end
     end
@@ -1476,16 +1513,24 @@ local function execCmd(text, env, ctx)
       for i, e in ipairs(out) do list[i] = e end
     end
   elseif head == "table.get" then
-    -- таблица по имени возвращается как текст (формат транспорта); приёмник — только v|
+    -- элемент по индексу; без индекса — длина (вся таблица текстом — только tableToText)
     local dest = text:match("^table.get>v|([^|]+)|")
     local ws = splitArgs(afterKeyword(text, "table.get"))
     local src = pipeVal(ws[2])
-    if dest and src then
-      local list = getTable(env, ctx, src)
-      declareVar(env, ctx, dest,
-        VText("table " .. (list and serializeList(list) or "")))
+    local list = src and getTable(env, ctx, src)
+    if dest then
+      local out
+      if ws[3] then
+        local iv = evalSingle(env, ctx, ws[3])
+        local idx = iv and tonumber_str(valToStr(iv))
+        local e = (list and idx) and list[idx] or nil
+        out = (e ~= nil) and e or VOID
+      else
+        out = VNum(list and tabMax(list) or 0)
+      end
+      declareVar(env, ctx, dest, out)
     end
-  elseif head == "tab" or head == "tb" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
+  elseif head == "tb" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
     -- чтение как команда: безадресное, ничего не делает
   elseif head == "cf" then
     -- cf без тела (штатно обрабатывается как blk); сюда не попадает
@@ -1663,7 +1708,7 @@ local function declareBlk(head, text, body, llocal, env, ctx)
   elseif head == "block" then
     local name = pipeVal(splitArgs(afterKeyword(text, "block"))[1])
     if name and not isReservedFor(env, "block", name) and not env.blocks[name] then
-      env.blocks[name] = { vars = {}, tabs = {} }
+      env.blocks[name] = { vars = {}, tabs = {}, funcs = {} }
       local nctx = {}
       for k, v in pairs(ctx) do nctx[k] = v end
       nctx.inBlockDecl = name
@@ -1732,17 +1777,34 @@ local function parseCmdRef(text)
   return cname or eff, (target and target ~= "") and target or nil
 end
 
--- запись результата по приёмнику: v|имя| — переменная, tab|tl| — таблица (append)
+-- запись результата по приёмнику: v|имя| — переменная, tb|/tl| — таблица (append),
+-- tb|имя|^|i| — запись по индексу; автопарсер: таблица-приёмник без индекса и
+-- значение-текст с маркером minusTable...; разбирается в таблицу, без ; — текст
 local function writeReceiver(env, ctx, target, value)
   if not target then return end
   local kind, name = target:match("^(%w+)|(.*)|$")
-  if (kind == "tab" or kind == "tb" or kind == "tl") and name then
+  if (kind == "tb" or kind == "tl") and name then
+    local idx
+    local n2, i2 = name:match("^(.+)%|%^(.+)$")
+    if n2 then name, idx = n2, i2 .. "|" end
     local list = getTable(env, ctx, name)
     if not list then
       declareTable(env, ctx, name, {})
       list = getTable(env, ctx, name)
     end
-    if list then list[#list+1] = value end
+    if not list then return end
+    if idx then
+      local iv = evalExprStr(env, ctx, idx)
+      local i = iv and tonumber_str(valToStr(iv))
+      if i then list[i] = value end
+      return
+    end
+    if value and value.t == "text" and isMinusTable(valToStr(value)) then
+      local parsed = parseTransport(valToStr(value))
+      for _, e in ipairs(parsed) do list[#list+1] = e end
+      return
+    end
+    list[#list+1] = value
     return
   end
   setVar(env, ctx, refName(target), value)
@@ -1754,7 +1816,7 @@ local function toHostValue(r)
   if type(r) == "table" and r.t then return r end
   if type(r) == "number" then return VNum(r) end
   if type(r) == "boolean" then return VBool(r) end
-  if type(r) == "table" then return VVt(r) end
+  if type(r) == "table" then return VInst(r, nil) end
   return VText(tostring(r))
 end
 
@@ -2186,7 +2248,7 @@ function minus.link(ref)
     local out = {}
     for i = 1, #list do
       local e = list[i]
-      if e and (e.t == "table" or e.t == "vt") then out[i] = minus.link(e)
+      if e and (e.t == "table" or e.t == "inst") then out[i] = minus.link(e)
       else out[i] = e end
     end
     return out
@@ -2216,10 +2278,10 @@ function minus.link(ref)
     return f and { name = ref.v, declBlock = f.declBlock } or nil
   end
   if ref.t == "table" then return copyListRO(ref.v) end
-  if ref.t == "vt" then
+  if ref.t == "inst" then
     local out = {}
     for k, v in pairs(ref.v) do
-      if v and (v.t == "table" or v.t == "vt") then out[k] = minus.link(v)
+      if v and (v.t == "table" or v.t == "inst") then out[k] = minus.link(v)
       else out[k] = v end
     end
     return out
@@ -2236,7 +2298,7 @@ local function toHost(v)
     for i = 1, #v.v do out[i] = toHost(v.v[i]) end
     return out
   end
-  if v.t == "vt" then
+  if v.t == "inst" then
     local out = {}
     for k, e in pairs(v.v) do out[k] = toHost(e) end
     return out

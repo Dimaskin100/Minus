@@ -356,21 +356,21 @@ _END_
 check("add через колбэк хоста", o == "from-host")
 _G.minus = nil
 
--- 19. Приёмник >tab|...|: результат хоста дописывается в таблицу
+-- 19. Приёмник >tb|...|: результат хоста дописывается в таблицу
 minus.onHost = function(cmd)
   if cmd[2] == "hostRow" then return true, "row1" end
   return false
 end
 r, o = run([[
 _MINUS PROGRAM hostapi19
-    hostRow>tab|rows|;
-    write tab|rows|^|1|;
+    hostRow>tb|rows|;
+    write tb|rows|^|1|;
 _END_
 ]])
-check("приёмник >tab|", o == "row1")
+check("приёмник >tb|", o == "row1")
 minus.onHost = nil
 
--- 21. Транспорт: заголовок table: + дыры u|| (roundtrip идемпотентен по дырам)
+-- 21. Транспорт (вердикт владельца): заголовок minusTable + завершающий ;
 r, o = run([[
 _MINUS PROGRAM hostapi21
     ct |nums| = |1|, |2|, |3|;
@@ -378,16 +378,16 @@ _MINUS PROGRAM hostapi21
     tableToText>v|packed| tl|nums|;
     write v|packed|;
     write | |;
-    textToTable>tab|back| v|packed|;
-    write tab|back|^|1|;
+    textToTable>tb|back| v|packed|;
+    write tb|back|^|1|;
     write | |;
-    write tab|back|^|2|;
+    write tb|back|^|2|;
     write | |;
-    write tab|back|^|3|;
+    write tb|back|^|3|;
 _END_
 ]])
-check("транспорт: заголовок + дыры",
-  o == "table number|1|, void, number|3| 1   3")
+check("транспорт: minusTable + дыры",
+  o == "minusTable number|1|, void, number|3|; 1   3")
 
 -- 22. Дыра и void различаются в транспорте (del vs free)
 r, o = run([[
@@ -398,7 +398,7 @@ _MINUS PROGRAM hostapi22
     write v|s|;
 _END_
 ]])
-check("транспорт: void ячейка = void", o == "table void, symbol|c|")
+check("транспорт: void ячейка = void", o == "minusTable void, symbol|c|;")
 
 -- 23. Контекстные переменные: name/v|name|, fn/v|fn| (канон Т-5, l.name удалена)
 r, o = run([[
@@ -425,20 +425,24 @@ _END_
 ]])
 check("контекст: l.name -> void, затенение", o == " ;shadow")
 
--- 24. tb| — новый вариант tab| (Т-4): полный синоним
+-- 24. tb| — каноническая форма (вердикт владельца): tab| вычеркнут
 r, o = run([[
 _MINUS PROGRAM hostapi24
     ct |nums| = |1|, |2|;
     table.add>tb|nums| |3|;
+    cv |n| = |2|;
     write tb|nums|^|3|;
+    write |;|;
+    write tb|nums|^v|n|;
     write |;|;
     write tb|nums|;
     write |;|;
-    table.get>v|snap| |nums|;
+    tableToText>v|snap| tl|nums|;
     write v|snap|;
 _END_
 ]])
-check("tb| синоним tab|", o == "3;3;table number|1|, number|2|, number|3|")
+check("tb|: индекс / индекс из переменной / длина",
+  o == "3;2;3;minusTable number|1|, number|2|, number|3|;")
 minus.onHost = function(cmd) if cmd[2] == "hostRow" then return true, "r1" end return false end
 r, o = run([[
 _MINUS PROGRAM hostapi24b
@@ -454,22 +458,22 @@ r, o = run([[
 _MINUS PROGRAM hostapi25
     ct |xs| = |a|, |b|, |c|, |d|;
     table.delete |xs| |2|;
-    write tab|xs|;
+    write tb|xs|;
     write |;|;
-    write tab|xs|^|2|;
+    write tb|xs|^|2|;
     write |;|;
     ct |ys| = |a|, |b|, |c|, |d|;
     table.del |ys| |2|;
-    write tab|ys|;
+    write tb|ys|;
     write |;|;
-    write tab|ys|^|2|;
+    write tb|ys|^|2|;
     write |;|;
-    write tab|ys|^|4|;
+    write tb|ys|^|4|;
     write |;|;
     table.compress |ys|;
-    write tab|ys|;
+    write tb|ys|;
     write |;|;
-    write tab|ys|^|2|;
+    write tb|ys|^|2|;
 _END_
 ]])
 check("table.delete со сдвигом / table.del с дырой", o == "3;c;4; ;d;3;c")
@@ -489,18 +493,21 @@ _END_
 ]])
 check("function.get: код + roundtrip fft", o == "return |arg| _+_ |arg|;42")
 
--- 27. P0: table.get — таблица текстом, приёмник только v|
+-- 27. table.get (вердикт владельца): элемент по индексу; без индекса — длина
 r, o = run([[
 _MINUS PROGRAM hostapi27
     ct |xs| = |1|, |2|;
-    table.get>v|snap| |xs|;
-    write v|snap|;
+    table.get>v|e| |xs| |2|;
+    write v|e|;
     write |;|;
-    textToTable>tb|back| v|snap|;
-    write tb|back|^|2|;
+    table.get>v|len| |xs|;
+    write v|len|;
+    write |;|;
+    table.get>v|no| |xs| |5|;
+    write v|no|;
 _END_
 ]])
-check("table.get текстом + roundtrip", o == "table number|1|, number|2|;2")
+check("table.get: элемент / длина / за границей", o == "2;2; ")
 
 -- 28. P0: vt удалён — формы невалидны, рантайм молчит
 r, o = run([[
@@ -519,13 +526,178 @@ r, o = run([[
 _MINUS PROGRAM hostapi29
     ct |inner| = |1|;
     ct |outer| = |x|;
-    table.add>tab|outer| tl|inner|;
-    write tab|outer|;
+    table.add>tb|outer| tl|inner|;
+    write tb|outer|;
     write |;|;
-    write tab|outer|^|2|;
+    write tb|outer|^|2|;
 _END_
 ]])
 check("вложенность запрещена (void)", o == "2; ")
+
+-- 30. void в арифметике = 0 (вердикт владельца); деление на 0 = 0
+r, o = run([[
+_MINUS PROGRAM hostapi30
+    cv |empty|;
+    cv |a| = v|empty| _+_ |5|;
+    write v|a|;
+    write |;|;
+    cv |b2| = v|empty| _-_ |5|;
+    write v|b2|;
+    write |;|;
+    cv |c| = v|empty| _*_ |5|;
+    write v|c|;
+    write |;|;
+    cv |d| = |5| _/_ |0|;
+    write v|d|;
+    write |;|;
+    cv |e| = v|empty| _+_ |текст|;
+    write v|e|;
+_END_
+]])
+check("void-арифметика = 0, деление на 0 = 0", o == "5;-5;0;0;0текст")
+
+-- 31. type для экземпляра cty — имя пользовательского типа (vt из слоя значений вычищен)
+r, o = run([[
+_MINUS PROGRAM hostapi31
+    cty |point|;
+        cv |x| = |1|;
+        return |true|;
+    end;
+    cv |p| = point;
+    type>v|t| |p|;
+    write v|t|;
+    write |;|;
+    write p.v|x|;
+    write |;|;
+    type>v|t2| |5|;
+    write v|t2|;
+_END_
+]])
+check("type: имя пользовательского типа", o == "point;1;number")
+
+-- 32. Канон локальности: l. вне блока — void/молча; l. внутри блока — поле блока
+r, o = run([[
+_MINUS PROGRAM hostapi32
+    l.cv |h| = |H|;
+    write l.v|h|;
+    write |;|;
+    cf |infn|;
+        l.cv |q| = |Q|;
+        return l.v|q|;
+    end;
+    write function.call |infn| |void|;
+    write |;|;
+    block |blk|;
+        l.cv |w| = |W|;
+    end;
+    write blk.v|w|;
+    write |;|;
+    write blk.v|g|;
+_END_
+]])
+check("l. вне блока -> void/молча, внутри блока — поле блока", o == " ; ;W; ")
+
+-- 33. tb|arg|^|i| — аргументы в функциях и операциях
+minus.onHost = function(cmd) return false end
+r, o = run([[
+_MINUS PROGRAM hostapi33
+    cf |second|;
+        write tb|arg|^|2|;
+    end;
+    second |a|, |c|;
+    write |;|;
+    co |sum|;
+        return tb|arg|^|1| _+_ tb|arg|^|2|;
+    end;
+    cv |s| = |3| _sum_ |4|;
+    write v|s|;
+_END_
+]])
+check("tb|arg|^|i| в cf и co", o == "c;7")
+minus.onHost = nil
+
+-- 34. Автопарсер (вердикт владельца): >tb| без индекса + маркер minusTable...;
+minus.onHost = function(cmd)
+  if cmd[2] == "hostPack" then return true, "minusTable number|1|, number|2|;" end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi34
+    hostPack>tb|p|;
+    write tb|p|^|2|;
+    write |;|;
+    write tb|p|;
+_END_
+]])
+check("автопарсер: маркер + ; разбирается", o == "2;2")
+
+-- без ; — остаётся text
+minus.onHost = function(cmd)
+  if cmd[2] == "hostPack" then return true, "minusTable number|1|, number|2|" end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi34b
+    hostPack>tb|p|;
+    write tb|p|^|1|;
+    write |;|;
+    write tb|p|;
+_END_
+]])
+check("автопарсер: без ; — text", o == "minusTable number|1|, number|2|;1")
+
+-- приёмник >v| не разбирается
+minus.onHost = function(cmd)
+  if cmd[2] == "hostPack" then return true, "minusTable number|1|, number|2|;" end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi34c
+    hostPack>v|z|;
+    write v|z|;
+_END_
+]])
+check("автопарсер: >v| не разбирается", o == "minusTable number|1|, number|2|;")
+
+-- приёмник с индексом не разбирается
+r, o = run([[
+_MINUS PROGRAM hostapi34d
+    hostPack>tb|p|^|1|;
+    write tb|p|^|1|;
+_END_
+]])
+check("автопарсер: с индексом не разбирается", o == "minusTable number|1|, number|2|;")
+minus.onHost = nil
+
+-- 35. textToTable: те же условия — без маркера или без ; таблица пуста
+r, o = run([[
+_MINUS PROGRAM hostapi35
+    cv |s| = |minusTable|;
+    cv |s2| = v|s| _+_ | number|1||;
+    textToTable>tb|t| v|s2|;
+    write tb|t|;
+_END_
+]])
+check("textToTable без ; — пусто", o == "0")
+
+-- 36. Roundtrip: tableToText -> приёмник-таблица через автопарсер
+minus.onHost = function(cmd)
+  if cmd[2] == "echo" then return true, minus.link("s") end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi36
+    ct |t| = |1|, |2|;
+    tableToText>v|s| tl|t|;
+    echo>tb|back| v|s|;
+    write tb|back|^|2|;
+    write |;|;
+    textToTable>tb|expl| v|s|;
+    write tb|expl|^|1|;
+_END_
+]])
+check("roundtrip tableToText -> автопарсер / textToTable", o == "2;1")
+minus.onHost = nil
 
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
