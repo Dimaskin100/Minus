@@ -775,6 +775,70 @@ local lbt = minus.link("tl|blk.bt|")
 check("link tl-строка блок", type(lbt) == "table" and lbt[1] and tostring(lbt[1].v) == "9")
 check("link tl-строка нет таблицы", minus.link("tl|nosuch|") == nil)
 
+-- 39. Двухслотовый вызов типов (вердикт владельца): имя|data|^|argument| —
+-- литеральный слот data + динамический слот argument, как индексация таблиц
+r, o = run([[
+_MINUS PROGRAM hostapi39
+    cty |sum2|;
+        return tb|arg|^|1| _+_ tb|arg|^|2|;
+    end;
+    cv |s| = sum2|3|^|4|;
+    write v|s|;
+    write |;|;
+    write sum2|3|^|4|;
+    write |;|;
+    cv |i| = |5|;
+    cv |s2| = sum2|3|^v|i|;
+    write v|s2|;
+_END_
+]])
+check("двухслотовый вызов cty (литера + динамика)", o == "7;7;8")
+
+-- экземпляр через двухслотовую форму: return |true| -> поля
+r, o = run([[
+_MINUS PROGRAM hostapi39b
+    cty |pt|;
+        cv |x| = tb|arg|^|1|;
+        cv |y| = tb|arg|^|2|;
+        return |true|;
+    end;
+    cv |p| = pt|7|^|9|;
+    write p.v|x|;
+    write p.v|y|;
+_END_
+]])
+check("двухслотовый вызов: экземпляр с полями", o == "79")
+
+-- minusType: tinfo = {блок, тип}, arg = {data, argument}
+minus.minusType = function(tinfo, arg)
+  if tinfo[2] == "hpt" then return { hx = arg[1], hy = arg[2] } end
+  return nil
+end
+r, o = run([[
+_MINUS PROGRAM hostapi39c
+    cv |p| = hpt|4|^|5|;
+    write p.v|hx|;
+    write p.v|hy|;
+_END_
+]])
+check("minusType: двухслотовый вызов", o == "45")
+minus.minusType = nil
+
+-- старая запятая-форма и arg1/argN сохранены
+r, o = run([[
+_MINUS PROGRAM hostapi39d
+    cty |pt2|;
+        cv |x| = |arg1|;
+        cv |y| = |arg2|;
+        return |true|;
+    end;
+    cv |p| = pt2 |1|, |2|;
+    write p.v|x|;
+    write p.v|y|;
+_END_
+]])
+check("старая форма cty сохранена", o == "12")
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

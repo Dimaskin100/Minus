@@ -863,6 +863,22 @@ local function readWordTerm(env, ctx, word, toks, pos)
       args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np].s)
       np = np + 1
     end
+    -- двухслотовый вызов (вердикт владельца): имя|data|^|argument| и имя|data|^v|перем| —
+    -- литеральный слот data + динамический слот argument, как индексация таблиц
+    if toks[np] and toks[np].k == "op" and toks[np].s == "^" then
+      local nt, np2 = toks[np + 1], np + 1
+      if nt and nt.k == "val" then
+        local av = getVar(env, ctx, nt.s)
+        args[#args+1] = (av ~= nil) and av or parseLiteral(nt.s)
+        np2 = np + 2
+      elseif nt and nt.k == "word" and nt.s == "v" and toks[np + 2]
+             and toks[np + 2].k == "val" then
+        local av = getVar(env, ctx, toks[np + 2].s)
+        args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np + 2].s)
+        np2 = np + 3
+      end
+      if np2 > np + 1 then np = np2 end -- неканоничный ^ не съедается: уйдёт в индексацию
+    end
     local inst = instantiateType(env, ctx, word, args)
     if inst then return inst, np end
   end
