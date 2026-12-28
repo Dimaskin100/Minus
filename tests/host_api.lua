@@ -839,6 +839,32 @@ _END_
 ]])
 check("старая форма cty сохранена", o == "12")
 
+-- голый вызов типа как команда: тело исполняется, результат отбрасывается
+r, o = run([[
+_MINUS PROGRAM hostapi39e
+    cty |printer|;
+        write tb|arg|^|1|;
+        write tb|arg|^|2|;
+    end;
+    printer|data|^|text|;
+_END_
+]])
+check("голый вызов типа как команда", o == "datatext")
+
+-- голый вызов: динамический слот из переменной, return |true| -> экземпляр отброшен
+r, o = run([[
+_MINUS PROGRAM hostapi39f
+    cty |side|;
+        cv |z| = tb|arg|^|2|;
+        write v|z|;
+        return |true|;
+    end;
+    cv |w| = |9|;
+    side|data|^v|w|;
+_END_
+]])
+check("голый вызов: динамика и отброшенный экземпляр", o == "9")
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

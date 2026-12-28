@@ -1997,6 +1997,23 @@ function runCmds(cmds, env, ctx, declOnly)
       pos = npos
     else
       if not declOnly or isDeclCmd(text) then
+        -- голый вызов типа как команда: имя|data|^|argument|; — тело исполняется,
+        -- результат отбрасывается (тип как процедура); имена cty и хост-типов
+        local th = text:match("^([%w%.]+)")
+        local isCmdRef = th and text:sub(#th + 1, #th + 1) == ">"
+        if th and not isCmdRef and (env.types[th] or (not BUILTIN[th] and getMinusTypeFn())) then
+          local toks = tokenizeExpr(text)
+          if toks[1] and toks[1].k == "word" and toks[1].s == th then
+            local targs = {}
+            for i2 = 2, #toks do
+              if toks[i2].k == "val" then
+                local vv = getVar(env, ctx, toks[i2].s)
+                targs[#targs+1] = (vv ~= nil) and vv or parseLiteral(toks[i2].s)
+              end
+            end
+            instantiateType(env, ctx, th, targs)
+          end
+        end
         if not hostCallCmd(text, env, ctx, c.line) then
           execCmd(text, env, ctx)
         end
