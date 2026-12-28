@@ -1,7 +1,7 @@
 #!/usr/bin/env lua
--- minus.lua — интерпретатор Minus 5.0 (Build 2)
--- Запуск:  lua minus.lua program.minus [args...]
--- Встраивание: local minus = require "minus"
+-- minus.lua — интерпретатор Minus 5.0 (ядро; только код, без io/os)
+-- Встраивание: local minus = dofile("minus.lua")
+-- Исполнение MNS-файлов: runner.lua (программа-хост) или лаунчер ./minus
 
 local minus = {}
 
@@ -2466,39 +2466,9 @@ function minus.setWriter(fn)
   _G._minusWriter = fn
 end
 
--- ===========================================================================
--- CLI
--- ===========================================================================
-
-if arg and arg[0] and arg[0]:match("minus%.lua$") and arg[1] then
-  local f = io.open(arg[1], "r")
-  if not f then
-    io.stderr:write("minus: файл не найден: " .. arg[1] .. "\n")
-    os.exit(1)
-  end
-  local src = f:read("a")
-  f:close()
-  minus.baseDir = arg[1]:match("(.-)[^/\\]+$") or ""
-  minus.setWriter(function(str) io.write(str) end)
-  minus.setReader(function() return io.read("l") end)
-  minus.setLibraryLoader(function(name)
-    local base = minus.baseDir or ""
-    local function rf(p)
-      local f = io.open(p, "r")
-      if not f then return nil end
-      local s2 = f:read("a")
-      f:close()
-      return s2
-    end
-    return rf(base .. name .. ".mns") or rf(name .. ".mns")
-        or rf(base .. name .. ".minus") or rf(name .. ".minus")
-        or rf(base .. name .. ".mlib") or rf(name .. ".mlib")
-  end)
-  minus.start(src)
-  if minus.lastError then
-    io.stderr:write("minus: ошибка: " .. minus.lastError .. "\n")
-  end
-end
+-- Файловое чтение и печать — дело программы-хоста (см. runner.lua):
+-- код загружается в ядро через minus.set, окружение — через minus.setWriter /
+-- minus.setReader / minus.onHost. Ядро работает только с кодом.
 
 -- minus как вызываемая таблица: minus(cmd, args, body) -> колбэк хоста
 return setmetatable(minus, { __call = function(self, cmd, args, body)

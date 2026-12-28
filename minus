@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Интерпретатор Minus 5.0: принимает MNS-файл и запускает через minus.lua.
+# Интерпретатор Minus 5.0: принимает MNS-файл и запускает через runner.lua
+# (программа-хост; ядро minus.lua работает только с кодом).
 #
 #   minus program.mns     запустить программу из файла
 #   minus -               прочитать программу из stdin
@@ -25,7 +26,7 @@ if [ -z "$LUA" ]; then
 fi
 
 if [ "$1" = "-" ]; then
-  exec "$LUA" "$dir/minus.lua" /dev/stdin
+  exec "$LUA" "$dir/runner.lua" /dev/stdin
 else
-  exec "$LUA" "$dir/minus.lua" "$1"
+  exec "$LUA" "$dir/runner.lua" "$1"
 fi

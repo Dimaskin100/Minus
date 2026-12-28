@@ -5,9 +5,9 @@ pass=0; fail=0
 for exp in tests/expected/*.txt; do
   name=$(basename "$exp" .txt)
   if [ "$name" = "14_get" ]; then
-    actual=$(echo "hello stdin" | lua minus.lua "examples/$name.minus" 2>&1)
+    actual=$(echo "hello stdin" | ./minus "examples/$name.minus" 2>&1)
   else
-    actual=$(timeout 20 lua minus.lua "examples/$name.minus" 2>&1)
+    actual=$(timeout 20 ./minus "examples/$name.minus" 2>&1)
   fi
   expected=$(cat "$exp")
   if [ "$actual" = "$expected" ]; then
