@@ -554,7 +554,7 @@ _MINUS PROGRAM hostapi30
     write v|e|;
 _END_
 ]])
-check("void-арифметика = 0, деление на 0 = 0", o == "5;-5;0;0;0текст")
+check("void-арифметика = 0, деление на 0 = 0, void в склейке = пробел", o == "5;-5;0;0; текст")
 
 -- 31. type для экземпляра cty — имя пользовательского типа (vt из слоя значений вычищен)
 r, o = run([[
@@ -934,6 +934,43 @@ _END_
 ]])
 minus.setLibraryLoader(nil)
 check("function.get: код функции изолированной библиотеки", (o or ""):find("return") ~= nil)
+
+-- void в склейке = пробел (вердикт владельца): void _+_ t|abc| = " abc"
+r, o = run([[
+_MINUS PROGRAM hostapi39k
+    cv |a| = void _+_ t|abc|;
+    write |[|;
+    write v|a|;
+    write |]|;
+    write | |;
+    cv |c2| = t|abc| _+_ void;
+    write |[|;
+    write v|c2|;
+    write |]|;
+_END_
+]])
+check("void в склейке = пробел", o == "[ abc] [abc ]")
+
+-- типизированные литералы (канон 2.11): t| n| b| s| в выражениях
+r, o = run([[
+_MINUS PROGRAM hostapi39l
+    cv |a| = n|5|;
+    cv |b2| = t|abc|;
+    cv |c| = b|true|;
+    cv |d| = s|x|;
+    write v|a|;
+    write v|b2|;
+    write v|c|;
+    write |<|;
+    write v|d|;
+    write |>|;
+    write | |;
+    cv |bad| = n|xyz|;
+    type>v|bt| v|bad|;
+    write v|bt|;
+_END_
+]])
+check("типизированные литералы t| n| b| s|", o == "5abctrue<x> void")
 
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)

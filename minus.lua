@@ -709,7 +709,8 @@ local callCustomOp -- форвард: определён в разделе фу�
 local function applyOp(env, op, a, b)
   if op == "+" then
     if a.t == "number" and b.t == "number" then return VNum(a.v + b.v) end
-    -- void в арифметике = 0 (вердикт владельца): void _+_ 5 = 5, void _+_ |т| = "0т"
+    -- void в арифметике = 0 (вердикт владельца): void _+_ 5 = 5;
+    -- void в склейке = пробел (вердикт владельца): void _+_ t|abc| = " abc"
     local function num0(v)
       if v.t == "void" then return 0 end
       if v.t == "number" then return v.v end
@@ -718,7 +719,7 @@ local function applyOp(env, op, a, b)
     local na, nb = num0(a), num0(b)
     if na and nb then return VNum(na + nb) end
     local function s0(v)
-      if v.t == "void" then return "0" end
+      if v.t == "void" then return " " end
       return valToStr(v)
     end
     return VText(s0(a) .. s0(b))
@@ -846,6 +847,24 @@ local function readWordTerm(env, ctx, word, toks, pos)
       end
     end
     return VOID, np
+  end
+  -- типизированные литералы (канон): t|...|, n|...|, b|...|, s|...| —
+  -- одиночная буква + пайп-значение; невалидное содержимое -> void
+  if (word == "t" or word == "n" or word == "b" or word == "s")
+     and toks[pos] and toks[pos].k == "val" then
+    local sv = toks[pos].s
+    if word == "t" then return VText(sv), pos + 1 end
+    if word == "n" then
+      local num = tonumber_str(sv)
+      return (num ~= nil) and VNum(num) or VOID, pos + 1
+    end
+    if word == "b" then
+      if sv == "true" then return VBool(true), pos + 1 end
+      if sv == "false" then return VBool(false), pos + 1 end
+      return VOID, pos + 1
+    end
+    if utf8len(sv) == 1 then return VSym(sv), pos + 1 end -- s|x| — symbol
+    return VOID, pos + 1
   end
   if word == "b" then
     if ctx and ctx.declBlock then return VBlkRef(ctx.declBlock), pos end
