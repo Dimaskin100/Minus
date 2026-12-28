@@ -865,6 +865,42 @@ _END_
 ]])
 check("голый вызов: динамика и отброшенный экземпляр", o == "9")
 
+-- резервы перестроены (вердикт владельца): тип может называться type
+r, o = run([[
+_MINUS PROGRAM hostapi39g
+    cty |type|;
+        write tb|arg|^|1|;
+        write tb|arg|^|2|;
+    end;
+    type|data|^|text|;
+    type>v|d| |5|;
+    write v|d|;
+_END_
+]])
+check("тип с именем type: голый вызов, type> жив", o == "datatextnumber")
+
+-- команда может называться local
+r, o = run([[
+_MINUS PROGRAM hostapi39h
+    cf |local|;
+        write |cmd-local|;
+    end;
+    local;
+_END_
+]])
+check("команда с именем local", o == "cmd-local")
+
+-- блок local/l запрещён
+local errs2 = minus.errors([[
+_MINUS PROGRAM badblk
+    block |local|;
+    end;
+    block |l|;
+    end;
+_END_
+]])
+check("блок local/l запрещён (errors)", table.concat(errs2):find("block name reserved") ~= nil)
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

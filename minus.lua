@@ -542,8 +542,11 @@ local function hostHas(list, name)
 end
 
 local function isReservedFor(env, kind, name)
-  if name == "b" then return true end
-  if BUILTIN[name] then return true end
+  if name == "b" then return true end -- базовая сущность существует
+  -- структурные резервы: адрес l. занят локальностью, local — её полное имя;
+  -- остальные имена (в т.ч. встроенные команды) свободны: сущности разведены
+  -- явными адресами (v|, tb|, cf|, cty|, bl|)
+  if kind == "block" and (name == "l" or name == "local") then return true end
   if kind == "cmd" and hostHas(minus.commands, name) then return true end
   if kind == "tab" and minus.tables[name] then return true end
   if kind == "func" and minus.functions[name] then return true end
@@ -1617,7 +1620,7 @@ local function execCmd(text, env, ctx)
     local ws = splitArgs(afterKeyword(text, "delete"))
     local kind, name = (ws[1] or ""):match("^(%w+)|(.*)|$")
     if kind == "vl" then
-      if name ~= "b" and not BUILTIN[name] then
+      if name ~= "b" then
         name = resolveTwin(env, name)
         for tw, o in pairs(env.twins) do
           if o == name then env.twins[tw] = nil end
@@ -2135,16 +2138,15 @@ function minus.errors(src)
           end
           if nm == "b" then
             errs[#errs+1] = { line = c.line, arg = effHead, message = "cannot create block b: it exists" }
+          elseif nm == "l" or nm == "local" then
+            errs[#errs+1] = { line = c.line, arg = effHead, message = "block name reserved: " .. nm }
           elseif minus.blocks[nm] then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "block name reserved by host: " .. nm }
           end
         elseif effHead == "cf" then
           local nm = nameOf("cf", ltext)
-          if BUILTIN[nm] then
-            errs[#errs+1] = { line = c.line, arg = effHead, message =
-              "redefinition of builtin command: " .. nm }
-          elseif minus.functions[nm] then
+          if minus.functions[nm] then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "function name reserved by host: " .. nm }
           end
@@ -2183,9 +2185,6 @@ function minus.errors(src)
           if nm == "b" then
             errs[#errs+1] = { line = c.line, arg = nm2, message =
               "cannot create base entity: " .. nm2 .. " |b|" }
-          elseif BUILTIN[nm] then
-            errs[#errs+1] = { line = c.line, arg = nm2, message =
-              "redefinition of builtin command: " .. nm }
           elseif hostHas(minus.commands, nm) then
             errs[#errs+1] = { line = c.line, arg = nm2, message =
               "name reserved by host: " .. nm }
