@@ -636,7 +636,8 @@ local function getTable(env, ctx, name)
   name = resolveTwin(env, name)
   local blk, key = name:match("^(%w+)%.(%w+)$")
   if blk then
-    local B = getBlockData(env, blk)
+    if blk == "b" then blk = ctx and ctx.declBlock end -- b. — самоссылка блока
+    local B = blk and getBlockData(env, blk)
     if B and B.tabs[key] then return B.tabs[key] end
     return nil
   end
@@ -1799,6 +1800,24 @@ local function writeReceiver(env, ctx, target, value)
       if i then list[i] = value end
       return
     end
+    if value and value.t == "tl" then
+      -- авторазрешение ссылки (вердикт владельца): возврат ссылки в приёмник-таблицу
+      -- без индекса — элементы источника дописываются в приёмник, без текстового
+      -- roundtrip; имя ищется глобально и в блоках (блок.имя, b.имя) через getTable
+      local src = getTable(env, ctx, value.v)
+      if src then
+        local maxI = tabMax(src)
+        for i = 1, maxI do
+          local e = src[i]
+          if e and e.t == "table" then e = VOID end -- вложенность запрещена
+          list[#list+1] = e
+        end
+      else
+        list[#list+1] = VOID -- ссылка не разрешилась: закон void
+      end
+      return
+    end
+    if value and value.t == "table" then value = VOID end -- вложенность запрещена
     if value and value.t == "text" and isMinusTable(valToStr(value)) then
       local parsed = parseTransport(valToStr(value))
       for _, e in ipairs(parsed) do list[#list+1] = e end
@@ -2256,6 +2275,8 @@ function minus.link(ref)
   if type(ref) == "string" then
     local lit = ref:match("^minus|(.*)|$")
     if lit then return lit end -- системный литерал защищённого токена
+    local tlname = ref:match("^tl%|(.+)|$")
+    if tlname then return minus.link({ t = "tl", v = tlname }) end -- ссылка таблицы строкой
     local name = resolveTwin(env, ref)
     if env.vars[name] then return minus.link(env.vars[name]) end
     if env.tabs[name] then return copyListRO(env.tabs[name]) end
@@ -2269,7 +2290,7 @@ function minus.link(ref)
   end
   if type(ref) ~= "table" then return nil end
   if ref.t == "tl" then
-    local list = env.tabs[ref.v]
+    local list = getTable(env, nil, ref.v) -- глобал и блоки (блок.имя)
     return list and copyListRO(list) or nil
   end
   if ref.t == "bl" then return minus.link(ref.v) end

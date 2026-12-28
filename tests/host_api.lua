@@ -699,6 +699,82 @@ _END_
 check("roundtrip tableToText -> автопарсер / textToTable", o == "2;1")
 minus.onHost = nil
 
+-- 37. Авторазрешение ссылки (вердикт владельца): tl|исток| в приёмник-таблицу
+-- без индекса — элементы источника дописываются, без текстового roundtrip
+minus.onHost = function(cmd)
+  if cmd[2] == "hostTab" then return true, { t = "tl", v = "src" } end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi37
+    ct |src| = |1|, |2|;
+    hostTab>tb|dst|;
+    write tb|dst|;
+    write |;|;
+    write tb|dst|^|2|;
+_END_
+]])
+check("авторазрешение ссылки в приёмник-таблицу", o == "2;2")
+
+-- блок: имя источника с квалификатором блок.имя
+minus.onHost = function(cmd)
+  if cmd[2] == "hostTab" then return true, { t = "tl", v = "blk.inner" } end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi37b
+    block |blk|;
+        ct |inner| = |a|, |b|;
+    end;
+    hostTab>tb|dst|;
+    write tb|dst|^|1|;
+    write |;|;
+    write tb|dst|;
+_END_
+]])
+check("авторазрешение: блок.имя", o == "a;2")
+
+-- неразрешившаяся ссылка: закон void (один void-элемент)
+r, o = run([[
+_MINUS PROGRAM hostapi37c
+    hostTab>tb|dst|;
+    write tb|dst|;
+    write |;|;
+    write tb|dst|^|1|;
+_END_
+]])
+check("авторазрешение: нет источника -> void", o == "1; ")
+
+-- приёмник с индексом не разрешается (значение пишется как есть)
+minus.onHost = function(cmd)
+  if cmd[2] == "hostTab" then return true, { t = "tl", v = "src" } end
+  return false
+end
+r, o = run([[
+_MINUS PROGRAM hostapi37d
+    ct |src| = |1|;
+    hostTab>tb|dst|^|1|;
+    write tb|dst|^|1|;
+_END_
+]])
+check("авторазрешение: с индексом не разбирается", o == "tl|src|")
+minus.onHost = nil
+
+-- 38. minus.link строковой формы: tl|имя| и tl|блок.имя| — копия только для чтения
+r = run([[
+_MINUS PROGRAM hostapi38
+    ct |t| = |7|;
+    block |blk|;
+        ct |bt| = |9|;
+    end;
+_END_
+]])
+local lt = minus.link("tl|t|")
+check("link tl-строка", type(lt) == "table" and lt[1] and tostring(lt[1].v) == "7")
+local lbt = minus.link("tl|blk.bt|")
+check("link tl-строка блок", type(lbt) == "table" and lbt[1] and tostring(lbt[1].v) == "9")
+check("link tl-строка нет таблицы", minus.link("tl|nosuch|") == nil)
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[
