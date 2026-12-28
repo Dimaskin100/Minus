@@ -901,6 +901,40 @@ _END_
 ]])
 check("блок local/l запрещён (errors)", table.concat(errs2):find("block name reserved") ~= nil)
 
+-- textToTable уважает резервирование хоста (баг из ревью: писал в env.tabs напрямую)
+minus.tables = { reserved = true }
+r, o = run([[
+_MINUS PROGRAM hostapi39i
+    textToTable>tb|reserved| v|void|;
+    textToTable>tb|free| |minusTable number|1|;|;
+_END_
+]])
+local tabsAfter = minus.getTables()
+check("textToTable: имя хост-таблицы не затеняется",
+      tabsAfter["reserved"] == nil and tabsAfter["free"] ~= nil)
+minus.tables = {}
+
+-- function.get отдаёт код функций изолированной библиотеки
+minus.setLibraryLoader(function(name)
+  if name == "isolib" then
+    return [[_MINUS LIBRARY isolib
+    cf |isofn|;
+        return |ok|;
+    end;
+_END_]]
+  end
+  return nil
+end)
+r, o = run([[
+_MINUS PROGRAM hostapi39j
+    add |isolib| |false|;
+    function.get>v|code| |isofn|;
+    write v|code|;
+_END_
+]])
+minus.setLibraryLoader(nil)
+check("function.get: код функции изолированной библиотеки", (o or ""):find("return") ~= nil)
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[

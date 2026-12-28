@@ -1489,9 +1489,9 @@ local function execCmd(text, env, ctx)
     end
     if dest then
       -- те же условия распознавания, что у автопарсера: маркер minusTable + ;
+      -- создание через declareTable: резервирование хоста и блоки уважаются
       local list = isMinusTable(src) and parseTransport(src) or {}
-      env.tabs[dest] = list
-      if ctx and ctx.localTabs then ctx.localTabs[dest] = nil end
+      declareTable(env, ctx, dest, list)
     end
   elseif head == "table.del" then
     local ws = splitArgs(afterKeyword(text, "table.del"))
@@ -1595,6 +1595,11 @@ local function execCmd(text, env, ctx)
     local name = pipeVal(ws[2])
     if dest and name then
       local f = env.funcs[name]
+      if not f then
+        for _, lenv in pairs(I.libs) do
+          if lenv.funcs[name] then f = lenv.funcs[name]; break end
+        end
+      end
       declareVar(env, ctx, dest, VText(f and f.src or ""))
     end
   elseif head == "write" then
