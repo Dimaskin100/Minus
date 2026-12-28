@@ -4,9 +4,15 @@
 
 ## Запуск
 
+Лаунчер `minus` (в корне репозитория) принимает MNS-файл и запускает через `minus.lua`, сам находя Lua (5.4 → 5.3 → lua):
+
 ```bash
-lua minus.lua program.mns
+./minus program.mns     # запуск программы из файла
+echo "..." | ./minus -  # программа из stdin
+./minus -h              # справка
 ```
+
+Напрямую: `lua minus.lua program.mns`. Код возврата: 0 — успех, 1 — файл не найден / ошибка выполнения / нет Lua. Библиотеки `add` ищутся относительно файла программы (`.mns`, `.minus`, `.mlib`).
 
 ## Встраивание (API хоста)
 
@@ -102,6 +108,7 @@ minus.deleteVariables() ... minus.deleteOperations()  -- очистка, воз�
 ## Тесты
 
 ```bash
+./minus program.mns       # лаунчер: MNS-файл -> minus.lua (или: lua minus.lua program.mns)
 tests/run_tests.sh        # 17 примеров с эталонным выводом + 70 проверок API хоста
 ```
 
