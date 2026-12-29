@@ -1406,7 +1406,7 @@ local function execCmd(text, env, ctx)
     local src = pipeVal(ws[2])
     if dest and src then
       local v = getVar(env, ctx, src)
-      declareVar(env, ctx, dest, (v ~= nil) and v or VOID)
+      setVar(env, ctx, dest, (v ~= nil) and v or VOID)
     end
   elseif head == "variable.control" then
     local ws = splitArgs(afterKeyword(text, "variable.control"))
@@ -1457,7 +1457,7 @@ local function execCmd(text, env, ctx)
       elseif ty == "text" then
         if v.t == "void" then out = VText(" ") else out = VText(valToStr(v)) end
       end
-      declareVar(env, ctx, dest, out)
+      setVar(env, ctx, dest, out)
     end
   elseif head == "type" then
     local dest = text:match("^type>v|([^|]+)|")
@@ -1465,7 +1465,7 @@ local function execCmd(text, env, ctx)
     if dest and rest then
       local v = evalExprStr(env, ctx, rest)
       local tn = v and ((v.t == "inst" and v.tn) or v.t) or "void"
-      declareVar(env, ctx, dest, VText(tn))
+      setVar(env, ctx, dest, VText(tn))
     end
   elseif head == "ct" then
     local rest = afterKeyword(text, "ct")
@@ -1514,7 +1514,7 @@ local function execCmd(text, env, ctx)
     local nm = refName(splitArgs(rest)[1])
     local list = nm and getTable(env, ctx, nm)
     if dest then
-      declareVar(env, ctx, dest,
+      setVar(env, ctx, dest,
         VText("minusTable " .. (list and serializeList(list) or "") .. ";"))
     end
   elseif head == "textToTable" then
@@ -1585,7 +1585,7 @@ local function execCmd(text, env, ctx)
       else
         out = VNum(list and tabMax(list) or 0)
       end
-      declareVar(env, ctx, dest, out)
+      setVar(env, ctx, dest, out)
     end
   elseif head == "tb" or head == "tl" or head == "fl" or head == "vl" or head == "bl" then
     -- чтение как команда: безадресное, ничего не делает
@@ -1643,21 +1643,28 @@ local function execCmd(text, env, ctx)
           if lenv.funcs[name] then f = lenv.funcs[name]; break end
         end
       end
-      declareVar(env, ctx, dest, VText(f and f.src or ""))
+      setVar(env, ctx, dest, VText(f and f.src or ""))
     end
   elseif head == "write" then
     local rest = afterKeyword(text, "write")
     if rest ~= "" then
-      local v = evalExprStr(env, ctx, rest)
-      if v.t == "void" then emit(" ") -- write ?; выводит пробел
-      else emit(valToStr(v)) end
+      local whole = trim(rest)
+      local first = whole:match("^([%w_.]+)")
+      local isCmd = first and first ~= "true" and first ~= "false" and first ~= "void"
+        and (BUILTIN[first] or env.funcs[first] ~= nil) or false
+      local parts = isCmd and { whole } or splitTransport(whole)
+      for _, part in ipairs(parts) do -- write |a|, |b|; — печатает оба; команда с запятой-аргументами — цельно
+        local v = evalExprStr(env, ctx, part)
+        if v.t == "void" then emit(" ") -- write ?; выводит пробел
+        else emit(valToStr(v)) end
+      end
     end
   elseif head == "get" then
     local target = text:match("^get>v|([^|]+)|")
     if target then
       local line = ioReader and ioReader() or nil
-      if line == nil then declareVar(env, ctx, target, VOID)
-      else declareVar(env, ctx, target, VText(line)) end
+      if line == nil then setVar(env, ctx, target, VOID)
+      else setVar(env, ctx, target, VText(line)) end
     end
   elseif head == "add" then
     local ws = splitArgs(afterKeyword(text, "add"))
