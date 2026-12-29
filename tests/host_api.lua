@@ -1138,5 +1138,87 @@ _END_
 ]])
 check("повторный block игнор; delete bl|имя|", o == "[1] [ ]")
 
+-- 39r. Самоидентификация: fn/bn/tyn/on в своём контексте; вне — void; затенение
+r, o = run([[
+_MINUS PROGRAM hostapi39r
+    block |cfg|;
+        cf |who|;
+            write fn;
+            write | / |;
+            write bn;
+        end;
+    end;
+    function.call |cfg.who| |void|;
+    write | |;
+    write |[|; write fn; write bn; write |]|;
+    write | |;
+    cty |pt|;
+        write tyn;
+        return |true|;
+    end;
+    cv |p| = pt;
+    write | |;
+    co |mx|;
+        write on;
+        return |arg1|;
+    end;
+    cv |r| = |7| _mx_ |9|;
+    write | |;
+    write |[|; write vn; write tn; write |]|;
+    write | |;
+    write |[|; write name; write |]|;
+    write | |;
+    cf |id2|;
+        return fn;
+    end;
+    write |[|; write function.call |id2| |void|; write |]|;
+    write | |;
+    cv |fn| = |shadow|;
+    write |[|; write fn; write |]|;
+_END_
+]])
+check("самоидентификация: fn/bn/tyn/on, name, vn/tn — void, затенение fn",
+  o == "cfg.who / cfg [  ] pt mx [  ] [hostapi39r] [id2] [shadow]")
+
+-- 39s. Локальность: cv в телах cf/co — глобал; в блоке — поле блока; cty — один раз
+r, o = run([[
+_MINUS PROGRAM hostapi39s
+    cty |pt|;
+        cv |f| = |field|;
+        return |true|;
+    end;
+    cv |p| = pt|d|^|t|;
+    write |[|; write p.v|f|; write |]|;
+    write | |;
+    cf |mk|;
+        cv |g1| = |fromfn|;
+    end;
+    function.call |mk| |void|;
+    write |[|; write v|g1|; write |]|;
+    write | |;
+    co |mkop|;
+        cv |g2| = |fromop|;
+        return |arg1|;
+    end;
+    cv |r| = |1| _mkop_ |2|;
+    write |[|; write v|g2|; write |]|;
+    write | |;
+    block |bb|;
+        cf |fill|;
+            cv |v2| = |inblk|;
+            l.cv |v3| = |lblk|;
+        end;
+    end;
+    function.call |bb.fill| |void|;
+    write |[|; write v|v2|; write |]|;
+    write | |;
+    write |[|; write bb.v|v2|; write |]|;
+    write | |;
+    write |[|; write bb.v|v3|; write |]|;
+_END_
+]])
+check("локальность: cv в cf/co — глобал, cty-поле, l.cv — поле блока, cty-тело один раз",
+  o == "[field] [fromfn] [fromop] [inblk] [ ] [lblk]")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

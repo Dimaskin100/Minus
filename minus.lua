@@ -822,7 +822,10 @@ local function readWordTerm(env, ctx, word, toks, pos)
   if word == "false" then return VBool(false), pos end
   if word == "vn" or word == "tn" or word == "fn" or word == "bn"
      or word == "tyn" or word == "on" then
-    if word == "fn" then return ctx and ctx.func and VText(ctx.func) or VOID, pos end
+    if word == "fn" then
+      local sv = getVar(env, ctx, "fn") -- переменная fn затеняет контекстную
+      return sv or (ctx and ctx.func and VText(ctx.func)) or VOID, pos
+    end
     if word == "bn" then return ctx and ctx.declBlock and VText(ctx.declBlock) or VOID, pos end
     if word == "tyn" then return ctx and ctx.typ and VText(ctx.typ) or VOID, pos end
     if word == "on" then return ctx and ctx.op and VText(ctx.op) or VOID, pos end
@@ -1371,21 +1374,9 @@ local function execCmd(text, env, ctx)
       local expr = ""
       if r:sub(1, 1) == "=" then expr = trim(r:sub(2)) end
       if expr ~= "" then
+        -- создание экземпляра типа: cv |x| = typename ...; — readWordTerm
+        -- уже инстанцирует тип в выражении, второй вызов давал двойное тело
         v = evalExprStr(env, ctx, expr)
-        -- создание экземпляра типа: cv |x| = typename ...;
-        local toks = tokenizeExpr(expr)
-        local w1 = toks[1]
-        if w1 and w1.k == "word" and (env.types[w1.s] or getMinusTypeFn()) then
-          local args = {}
-          for i2 = 2, #toks do
-            if toks[i2].k == "val" then
-              local vv = getVar(env, ctx, toks[i2].s)
-              args[#args+1] = (vv ~= nil) and vv or parseLiteral(toks[i2].s)
-            end
-          end
-          local inst = instantiateType(env, ctx, w1.s, args)
-          if inst then v = inst end
-        end
       end
       declareVar(env, ctx, name, v)
     end
