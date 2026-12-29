@@ -1390,5 +1390,24 @@ _END_
     o == "this.text;minusTable text|this|, text|text|;;b;abc;y;0E")
 end
 
+do
+  local _, o = run([[_MINUS PROGRAM t
+len>v|n| |Hello|;
+write v|n|; write |;|;
+len>v|c| |Привет|;
+write v|c|; write |;|;
+cv |s| = |мир|;
+len>v|m| v|s|;
+write v|m|; write |;|;
+len>v|e| ||;
+write v|e|; write |;|;
+len>tb|t| |ab|;
+write tb|t|^|1|;
+_END_
+]])
+  check("len: размер текста в символах (UTF-8), переменная/пустой/приёмник-таблица",
+    o == "5;6;3;0;2")
+end
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

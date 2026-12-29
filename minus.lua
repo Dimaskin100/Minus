@@ -71,7 +71,7 @@ for _, c in ipairs({
   "return","function.call","function.get","variable.get","variable.control",
   "table.add","table.del","table.delete","table.free","table.compress","table.get",
   "vn","tn","fn","tyn","on","void","true","false","transform",
-  "tableToText","textToTable","table.control","type","toshare",
+  "tableToText","textToTable","table.control","type","toshare","len",
 }) do BUILTIN[c] = true end
 
 -- ===========================================================================
@@ -1562,6 +1562,22 @@ local function execCmd(text, env, ctx)
       end
       writeReceiver(env, ctx, dest,
         VText("minusTable " .. serializeList(parts) .. ";"))
+    end
+  elseif head == "len" then
+    -- len (вердикт владельца): размер текста в символах (UTF-8);
+    -- len>v|n| |текст|; — число в приёмник; источник может быть переменной;
+    -- void-источник или нет аргумента — 0; невалидная UTF-8 последовательность — байты
+    local dest = text:match("^len>(%w+|[^|]+|)")
+    local rest = trim(text:match("^len>%w+|[^|]+|%s*(.+)$") or "")
+    if dest then
+      local v = rest ~= "" and evalSingle(env, ctx, splitArgs(rest)[1]) or VOID
+      local n = 0
+      if v and v.t ~= "void" then
+        local s = valToStr(v)
+        local u = utf8 and utf8.len(s)
+        n = (u == nil) and #s or u
+      end
+      writeReceiver(env, ctx, dest, VNum(n))
     end
   elseif head == "table.del" or head == "table.delete" then
     -- одна команда (table.del — сокращение table.delete, вердикт владельца):
