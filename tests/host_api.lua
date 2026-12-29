@@ -972,6 +972,91 @@ _END_
 ]])
 check("типизированные литералы t| n| b| s|", o == "5abctrue<x> void")
 
+-- изоляция библиотек (канон 2.9): функции видны, данные — нет
+minus.setLibraryLoader(function(name)
+  if name == "iso3" then
+    return [[_MINUS LIBRARY iso3
+    cv |counter| = |0|;
+    cf |bump|;
+        set>v|counter| = v|counter| _+_ |1|;
+        return v|counter|;
+    end;
+_END_]]
+  end
+  return nil
+end)
+r, o = run([[
+_MINUS PROGRAM hostapi39m
+    add |iso3| |false|;
+    write function.call |bump|;
+    write function.call |bump|;
+    write |[|;
+    variable.get>v|c| |counter|;
+    write v|c|;
+    write |]|;
+    add |iso3| |false|;
+    write function.call |bump|;
+    add |iso3| |true|;
+    write |[|;
+    write |counter|;
+    write |]|;
+_END_
+]])
+minus.setLibraryLoader(nil)
+check("изоляция: функции видны, данные скрыты, состояние живёт, add идемпотентен",
+      o == "12[ ]3[0]")
+
+-- изоляция: операции/типы/блоки изолированной библиотеки не видны до глобального add
+minus.setLibraryLoader(function(name)
+  if name == "iso4" then
+    return [[_MINUS LIBRARY iso4
+    ct |priv| = |1|;
+    co |pop|;
+        return |arg1| _+_ |arg2|;
+    end;
+    cty |ptype|;
+        cv |f| = |1|;
+        return |true|;
+    end;
+    block |pblk|;
+        cv |x| = |9|;
+    end;
+_END_]]
+  end
+  return nil
+end)
+r, o = run([[
+_MINUS PROGRAM hostapi39n
+    add |iso4| |false|;
+    cv |s1| = |1| _pop_ |2|;
+    write |[|;
+    write v|s1|;
+    write |]|;
+    cv |p| = ptype;
+    write |[|;
+    write v|p|;
+    write |]|;
+    write |[|;
+    write pblk.v|x|;
+    write |]|;
+    write | |;
+    add |iso4| |true|;
+    cv |s2| = |3| _pop_ |4|;
+    write |[|;
+    write v|s2|;
+    write |]|;
+    cv |p2| = ptype;
+    write |[|;
+    write p2.v|f|;
+    write |]|;
+    write |[|;
+    write pblk.v|x|;
+    write |]|;
+_END_
+]])
+minus.setLibraryLoader(nil)
+check("изоляция: co/cty/block скрыты до глобального add", o == "[ ][ptype][ ] [7][1][9]")
+
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
 minus.setDepthLimit(50)
 r, o = run([[
