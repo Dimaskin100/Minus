@@ -1364,5 +1364,28 @@ _END_
 check("функции: вызов/fft-roundtrip/рекурсия; блок: голый и b. вызов соседа, блок в функции, cty в блоке",
   o == "3 8 120 CALLEDCALLED  [77] [ok]")
 
+do
+  local _, o = run([[_MINUS PROGRAM t
+toshare>v|r| |:|, |this:text|;
+write v|r|^|1|; write |.|; write v|r|^|2|;
+write |;|;
+toshare>v|s| |,|, |a,b,c|;
+write v|s|^|2|;
+write |;|;
+toshare>v|n| |-|, |abc|;
+write v|n|^|1|;
+write |;|;
+cv |d| = |:|;
+toshare>v|w| v|d|, |x:y|;
+write v|w|^|2|;
+write |;|;
+toshare>v|e| ||, |abc|;
+write v|e|^|1|; write |E|;
+_END_
+]])
+  check("toshare: сплит по разделителю, куски/нет разделителя/делитель из переменной/пустой → void",
+    o == "this.text;b;abc;y; E")
+end
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

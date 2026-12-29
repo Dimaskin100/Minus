@@ -71,7 +71,7 @@ for _, c in ipairs({
   "return","function.call","function.get","variable.get","variable.control",
   "table.add","table.del","table.delete","table.free","table.compress","table.get",
   "vn","tn","fn","tyn","on","void","true","false","transform",
-  "tableToText","textToTable","table.control","type",
+  "tableToText","textToTable","table.control","type","toshare",
 }) do BUILTIN[c] = true end
 
 -- ===========================================================================
@@ -1534,6 +1534,31 @@ local function execCmd(text, env, ctx)
       -- создание через declareTable: резервирование хоста и блоки уважаются
       local list = isMinusTable(src) and parseTransport(src) or {}
       declareTable(env, ctx, dest, list)
+    end
+  elseif head == "toshare" then
+    -- toshare (вердикт владельца): разделение строки по разделителю;
+    -- toshare>v|result| |:|, |this:text|; — result хранит таблицу кусков,
+    -- чтение: v|result|^|1|; разделитель не найден — один кусок (вся строка),
+    -- пустые куски сохраняются, пустой разделитель/нет источника — void
+    local dest = text:match("^toshare>v|([^|]+)|")
+    local rest = trim(text:match("^toshare>v|[^|]+|%s*(.+)$") or "")
+    if dest then
+      local ws = splitArgs(rest)
+      local delim = ws[1] and valToStr(evalSingle(env, ctx, ws[1])) or ""
+      local src = ws[2] and valToStr(evalSingle(env, ctx, ws[2])) or nil
+      if src ~= nil and delim ~= "" then
+        local parts, i = {}, 1
+        while i <= #src do
+          local s, e = src:find(delim, i, true)
+          if not s then break end
+          parts[#parts+1] = VText(src:sub(i, s - 1))
+          i = e + 1
+        end
+        parts[#parts+1] = VText(src:sub(i))
+        setVar(env, ctx, dest, VTab(parts))
+      else
+        setVar(env, ctx, dest, VOID)
+      end
     end
   elseif head == "table.del" or head == "table.delete" then
     -- одна команда (table.del — сокращение table.delete, вердикт владельца):
