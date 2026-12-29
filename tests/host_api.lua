@@ -1071,5 +1071,72 @@ _END_
 check("лимит глубины co (void, без падения)", o == " ")
 minus.setDepthLimit(5000)
 
+-- 39o. Блоки (канон 2.7): cv/ct/cf — поля блока; чтение, вызов, function.get
+r, o = run([[
+_MINUS PROGRAM hostapi39o
+    block |cfg|;
+        cv |x| = |42|;
+        ct |list| = |a|, |b2|;
+        cf |hello|;
+            return |hi-| _+_ b.v|x|;
+        end;
+    end;
+    write |[|; write cfg.v|x|; write |]|;
+    write | |;
+    write |[|; write cfg.tb|list|; write |]|;
+    write | |;
+    write |[|; write cfg.tb|list|^|1|; write |]|;
+    write | |;
+    write |[|; write function.call |cfg.hello| |void|; write |]|;
+    write | |;
+    cfg.hello;
+    write |[|; write |called|; write |]|;
+    write | |;
+    function.get>v|code| |cfg.hello|;
+    write |[|; write v|code|; write |]|;
+_END_
+]])
+check("блоки: cv/ct/cf — поля блока, чтение и вызовы",
+  o == "[42] [{a b2}] [a] [hi-42] [called] [return |hi-| _+_ b.v|x|]")
+
+-- 39p. Локальность l.: внутри блока — поле блока; вне блока — void/молча
+r, o = run([[
+_MINUS PROGRAM hostapi39p
+    block |w|;
+        l.cv |y| = |7|;
+        l.ct |lt| = |q|;
+    end;
+    write |[|; write w.v|y|; write |]|;
+    write | |;
+    write |[|; write w.tb|lt|; write |]|;
+    write | |;
+    l.cv |z| = |5|;
+    variable.get>v|z| |z|;
+    write |[|; write v|z|; write |]|;
+    write | |;
+    block |b|; cv |q| = |1|; end;
+    write |[|; write |nb|; write |]|;
+_END_
+]])
+check("l. внутри блока — поле блока, вне блока — void, block |b| запрещён",
+  o == "[7] [{q}] [ ] [nb]")
+
+-- 39q. Повторное объявление блока игнорируется; delete bl|имя| удаляет
+r, o = run([[
+_MINUS PROGRAM hostapi39q
+    block |cfg|;
+        cv |x| = |1|;
+    end;
+    block |cfg|;
+        cv |x| = |2|;
+    end;
+    write |[|; write cfg.v|x|; write |]|;
+    write | |;
+    delete bl|cfg|;
+    write |[|; write cfg.v|x|; write |]|;
+_END_
+]])
+check("повторный block игнор; delete bl|имя|", o == "[1] [ ]")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

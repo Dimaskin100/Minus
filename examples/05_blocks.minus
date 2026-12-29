@@ -12,13 +12,13 @@ _MINUS PROGRAM blocks
     end;
     write counter.v|value|;
     write | |;
-    write function.call |show| |void|;
+    write function.call |counter.show| |void|;
     write | |;
-    write function.call |bump| |void|;
+    write function.call |counter.bump| |void|;
     write | |;
     write counter.v|value|;
     write | |;
-    write counter.tab|log|;
+    write counter.tb|log|;
     write | |;
     cf |noBlock|;
         return bn;

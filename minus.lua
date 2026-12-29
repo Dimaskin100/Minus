@@ -833,7 +833,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
     return (v ~= nil) and v or VText("name"), pos
   end
   if word == "l.name" then return VOID, pos end -- форма удалена (Т-5): закон void
-  if word == "l.v" or word == "l.tab" then
+  if word == "l.v" or word == "l.tb" then
     -- l. внутри блока — синоним b. (поля блока); вне блока — несуществующее -> void
     local key, np = peekVal()
     if not key then return VOID, pos end
@@ -905,7 +905,7 @@ local function readWordTerm(env, ctx, word, toks, pos)
     if inst then return inst, np end
   end
   local prefix, suffix = word:match("^(.-)%.(v)$")
-  if not prefix then prefix, suffix = word:match("^(.-)%.(tab)$") end
+  if not prefix then prefix, suffix = word:match("^(.-)%.(tb)$") end
   if prefix then
     local key, np = peekVal()
     local blk = (prefix == "b") and (ctx and ctx.declBlock) or prefix
@@ -971,8 +971,8 @@ local function readWordTerm(env, ctx, word, toks, pos)
   local dn, dfn = word:match("^(%w+)%.(%w+)$")
   if dn == "function" then
     dfn = word:match("^function%.(%w+)$"); dn = nil
-  elseif dfn and (dfn == "v" or dfn == "tab" or dfn == "name") then
-    dfn = nil -- блок.v|...|, блок.tab|...|, l.name — не вызовы
+  elseif dfn and (dfn == "v" or dfn == "tb" or dfn == "name") then
+    dfn = nil -- блок.v|...|, блок.tb|...|, l.name — не вызовы
   end
   if dn and dfn and (env.types[dn .. "." .. dfn] or getMinusTypeFn()) then
     local args, np = {}, pos
@@ -1323,6 +1323,17 @@ local function declareFunction(env, ctx, name, body, forceLocal, src)
     end
     return
   end
+  if not blk and ctx and ctx.inBlockDecl then
+    local B = getBlockData(env, ctx.inBlockDecl)
+    if B then
+      B.funcs = B.funcs or {}
+      if B.funcs[name] == nil then
+        B.funcs[name] = { body = body, declBlock = ctx.inBlockDecl,
+                          lib = ctx and ctx.libName, src = src or bodySrc(body) }
+      end
+    end
+    return
+  end
   if env.funcs[name] == nil then
     env.funcs[name] = { body = body, declBlock = blk or ctx and ctx.declBlock,
                         lib = ctx and ctx.libName, src = src or bodySrc(body) }
@@ -1615,6 +1626,11 @@ local function execCmd(text, env, ctx)
     if dest and name then
       local f = env.funcs[name]
       if not f then
+        local blk, fn = name:match("^(%w+)%.(%w+)$")
+        local B = blk and env.blocks[blk]
+        if B and B.funcs then f = B.funcs[fn] end
+      end
+      if not f then
         for _, lenv in pairs(I.libs) do
           if lenv.funcs[name] then f = lenv.funcs[name]; break end
         end
@@ -1702,7 +1718,9 @@ local function execCmd(text, env, ctx)
         if lenv.funcs[fname] then fenv = lenv; break end
       end
     end
-    if fenv.funcs[fname] then
+    local bfn = dotblk and env.blocks[dotblk]
+      and env.blocks[dotblk].funcs and env.blocks[dotblk].funcs[dotfn]
+    if fenv.funcs[fname] or bfn then
       local args = {}
       local rest = afterKeyword(text, head)
       if rest ~= "" then
@@ -1714,7 +1732,11 @@ local function execCmd(text, env, ctx)
           end
         end
       end
-      callFunction(fenv, ctx, fname, args)
+      if fenv.funcs[fname] then
+        callFunction(fenv, ctx, fname, args)
+      else
+        callFunction(env, ctx, head, args)
+      end
     end
     -- иначе — закон несуществующей команды: уже отдана hook
   end
