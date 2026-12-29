@@ -1366,25 +1366,28 @@ check("функции: вызов/fft-roundtrip/рекурсия; блок: го
 
 do
   local _, o = run([[_MINUS PROGRAM t
-toshare>v|r| |:|, |this:text|;
-write v|r|^|1|; write |.|; write v|r|^|2|;
+toshare>tb|r| |:|, |this:text|;
+write tb|r|^|1|; write |.|; write tb|r|^|2|;
 write |;|;
-toshare>v|s| |,|, |a,b,c|;
-write v|s|^|2|;
+toshare>v|t| |:|, |this:text|;
+write v|t|;
 write |;|;
-toshare>v|n| |-|, |abc|;
-write v|n|^|1|;
+toshare>tb|s| |,|, |a,b,c|;
+write tb|s|^|2|;
+write |;|;
+toshare>tb|n| |-|, |abc|;
+write tb|n|^|1|;
 write |;|;
 cv |d| = |:|;
-toshare>v|w| v|d|, |x:y|;
-write v|w|^|2|;
+toshare>tb|w| v|d|, |x:y|;
+write tb|w|^|2|;
 write |;|;
-toshare>v|e| ||, |abc|;
-write v|e|^|1|; write |E|;
+toshare>tb|e| ||, |abc|;
+write tb|e|; write |E|;
 _END_
 ]])
-  check("toshare: сплит по разделителю, куски/нет разделителя/делитель из переменной/пустой → void",
-    o == "this.text;b;abc;y; E")
+  check("toshare: транспорт minusTable; >tb| — куски в таблицу, >v| — текст; нет разделителя/делитель из переменной/пустой",
+    o == "this.text;minusTable text|this|, text|text|;;b;abc;y;0E")
 end
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))

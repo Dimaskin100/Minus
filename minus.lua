@@ -1053,6 +1053,7 @@ end
 -- условие if: & и % — аргументы (И/ИЛИ), не операторы;
 -- сплит по top-level &/% вне пайпов: % делит на ИЛИ-группы, & — И внутри
 local evalExprStr -- форвард
+local writeReceiver -- форвард
 local function evalCondStr(env, ctx, s)
 
   local parts, cur, inPipe = { {} }, {}, false
@@ -1537,17 +1538,20 @@ local function execCmd(text, env, ctx)
     end
   elseif head == "toshare" then
     -- toshare (вердикт владельца): разделение строки по разделителю;
-    -- toshare>v|result| |:|, |this:text|; — result хранит таблицу кусков,
-    -- чтение: v|result|^|1|; разделитель не найден — один кусок (вся строка),
-    -- пустые куски сохраняются, пустой разделитель/нет источника — void
-    local dest = text:match("^toshare>v|([^|]+)|")
-    local rest = trim(text:match("^toshare>v|[^|]+|%s*(.+)$") or "")
+    -- результат — таблица кусков В ВИДЕ ТЕКСТА (транспорт minusTable ...;):
+    -- приёмник-таблица >tb| — автопарсер дописывает куски в таблицу,
+    -- приёмник-переменная >v| — транспорт остаётся текстом;
+    -- разделитель не найден — один кусок (вся строка), пустые куски
+    -- сохраняются, пустой разделитель/нет источника — пустой транспорт
+    local dest = text:match("^toshare>(%w+|[^|]+|)")
+    local rest = trim(text:match("^toshare>%w+|[^|]+|%s*(.+)$") or "")
     if dest then
       local ws = splitArgs(rest)
       local delim = ws[1] and valToStr(evalSingle(env, ctx, ws[1])) or ""
       local src = ws[2] and valToStr(evalSingle(env, ctx, ws[2])) or nil
+      local parts = {}
       if src ~= nil and delim ~= "" then
-        local parts, i = {}, 1
+        local i = 1
         while i <= #src do
           local s, e = src:find(delim, i, true)
           if not s then break end
@@ -1555,10 +1559,9 @@ local function execCmd(text, env, ctx)
           i = e + 1
         end
         parts[#parts+1] = VText(src:sub(i))
-        setVar(env, ctx, dest, VTab(parts))
-      else
-        setVar(env, ctx, dest, VOID)
       end
+      writeReceiver(env, ctx, dest,
+        VText("minusTable " .. serializeList(parts) .. ";"))
     end
   elseif head == "table.del" or head == "table.delete" then
     -- одна команда (table.del — сокращение table.delete, вердикт владельца):
@@ -1910,7 +1913,7 @@ end
 -- запись результата по приёмнику: v|имя| — переменная, tb|/tl| — таблица (append),
 -- tb|имя|^|i| — запись по индексу; автопарсер: таблица-приёмник без индекса и
 -- значение-текст с маркером minusTable...; разбирается в таблицу, без ; — текст
-local function writeReceiver(env, ctx, target, value)
+writeReceiver = function(env, ctx, target, value)
   if not target then return end
   local kind, name = target:match("^(%w+)|(.*)|$")
   if (kind == "tb" or kind == "tl") and name then
