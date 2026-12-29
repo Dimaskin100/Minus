@@ -403,7 +403,7 @@ check("транспорт: void ячейка = void", o == "minusTable void, sym
 -- 23. Контекстные переменные: name/v|name|, fn/v|fn| (канон Т-5, l.name удалена)
 r, o = run([[
 _MINUS PROGRAM hostapi23
-    write name;
+    write v|name|;
     write |;|;
     write v|name|;
     write |;|;
@@ -1143,41 +1143,41 @@ r, o = run([[
 _MINUS PROGRAM hostapi39r
     block |cfg|;
         cf |who|;
-            write fn;
+            write v|fn|;
             write | / |;
-            write bn;
+            write v|bn|;
         end;
     end;
     function.call |cfg.who| |void|;
     write | |;
-    write |[|; write fn; write bn; write |]|;
+    write |[|; write v|fn|; write v|bn|; write |]|;
     write | |;
     cty |pt|;
-        write tyn;
+        write v|tyn|;
         return |true|;
     end;
     cv |p| = pt;
     write | |;
     co |mx|;
-        write on;
+        write v|on|;
         return |arg1|;
     end;
     cv |r| = |7| _mx_ |9|;
     write | |;
     write |[|; write |vn|; write |tn|; write |]|;
     write | |;
-    write |[|; write name; write |]|;
+    write |[|; write v|name|; write |]|;
     write | |;
     cf |id2|;
-        return fn;
+        return v|fn|;
     end;
     write |[|; write function.call |id2| |void|; write |]|;
     write | |;
     cv |fn| = |shadow|;
-    write |[|; write fn; write |]|;
+    write |[|; write v|fn|; write |]|;
 _END_
 ]])
-check("самоидентификация: fn/bn/tyn/on, name; |vn|/|tn| вне контекста — void",
+check("самоидентификация по адресу: v|fn|/v|bn|/v|tyn|/v|on|/v|name|; вне — void",
   o == "cfg.who / cfg [  ] pt mx [  ] [hostapi39r] [id2] [shadow]")
 
 -- 39s. Локальность: cv в телах cf/co — глобал; в блоке — поле блока; cty — один раз
@@ -1238,7 +1238,7 @@ _MINUS PROGRAM hostapi39t
     write |[|; write |vn|; write | |; write tn; write |]|;
     write | |;
     cty |pt|;
-        write |vn=|; write v|vn|; write |,tyn=|; write tyn;
+        write |vn=|; write v|vn|; write |,tyn=|; write v|tyn|;
         return |true|;
     end;
     cv |p| = pt;

@@ -531,6 +531,9 @@ local function getVar(env, ctx, name)
   if name == "fn" then return (ctx and ctx.func) and VText(ctx.func) or VOID end
   if name == "vn" then return (ctx and ctx.vn) and VText(ctx.vn) or VOID end
   if name == "tn" then return (ctx and ctx.tn) and VText(ctx.tn) or VOID end
+  if name == "bn" then return (ctx and ctx.declBlock) and VText(ctx.declBlock) or VOID end
+  if name == "tyn" then return (ctx and ctx.typ) and VText(ctx.typ) or VOID end
+  if name == "on" then return (ctx and ctx.op) and VText(ctx.op) or VOID end
   return nil
 end
 
@@ -822,20 +825,6 @@ local function readWordTerm(env, ctx, word, toks, pos)
   if word == "void" or word == "?" then return VOID, pos end
   if word == "true" then return VBool(true), pos end
   if word == "false" then return VBool(false), pos end
-  if word == "fn" or word == "bn" or word == "tyn" or word == "on" then
-    if word == "fn" then
-      local sv = getVar(env, ctx, "fn") -- переменная fn затеняет контекстную
-      return sv or (ctx and ctx.func and VText(ctx.func)) or VOID, pos
-    end
-    if word == "bn" then return ctx and ctx.declBlock and VText(ctx.declBlock) or VOID, pos end
-    if word == "tyn" then return ctx and ctx.typ and VText(ctx.typ) or VOID, pos end
-    if word == "on" then return ctx and ctx.op and VText(ctx.op) or VOID, pos end
-    return VOID, pos -- вне контекста чтения
-  end
-  if word == "name" then
-    local v = getVar(env, ctx, "name")
-    return (v ~= nil) and v or VText("name"), pos
-  end
   if word == "l.name" then return VOID, pos end -- форма удалена (Т-5): закон void
   if word == "l.v" or word == "l.tb" then
     -- l. внутри блока — синоним b. (поля блока); вне блока — несуществующее -> void

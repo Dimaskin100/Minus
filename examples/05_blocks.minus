@@ -21,7 +21,7 @@ _MINUS PROGRAM blocks
     write counter.tb|log|;
     write | |;
     cf |noBlock|;
-        return bn;
+        return v|bn|;
     end;
     write function.call |noBlock| |void|;
 _END_

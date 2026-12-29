@@ -1,5 +1,5 @@
 _MINUS PROGRAM library
-    write name;
+    write v|name|;
     write | |;
     add |mylib| |false|;
     write | |;
