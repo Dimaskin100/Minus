@@ -1534,15 +1534,10 @@ local function execCmd(text, env, ctx)
       local list = isMinusTable(src) and parseTransport(src) or {}
       declareTable(env, ctx, dest, list)
     end
-  elseif head == "table.del" then
-    local ws = splitArgs(afterKeyword(text, "table.del"))
-    local name, idxT = pipeVal(ws[1]), ws[2]
-    local list = name and getTable(env, ctx, name)
-    local idx = idxT and tonumber_str(valToStr(evalSingle(env, ctx, idxT)))
-    if list and idx then list[idx] = nil end -- дыра: индексы не сдвигаются
-  elseif head == "table.delete" then
-    -- удаление со сдвигом: плотно, индексы после удаляемого сдвигаются влево
-    local ws = splitArgs(afterKeyword(text, "table.delete"))
+  elseif head == "table.del" or head == "table.delete" then
+    -- одна команда (table.del — сокращение table.delete, вердикт владельца):
+    -- удаление со сдвигом, плотно, индексы после удаляемого сдвигаются влево
+    local ws = splitArgs(afterKeyword(text, head))
     local name, idxT = pipeVal(ws[1]), ws[2]
     local list = name and getTable(env, ctx, name)
     local idx = idxT and tonumber_str(valToStr(evalSingle(env, ctx, idxT)))

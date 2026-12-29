@@ -386,10 +386,10 @@ _MINUS PROGRAM hostapi21
     write tb|back|^|3|;
 _END_
 ]])
-check("транспорт: minusTable + дыры",
-  o == "minusTable number|1|, void, number|3|; 1   3")
+check("транспорт: minusTable после delete (со сдвигом)",
+  o == "minusTable number|1|, number|3|; 1 3  ")
 
--- 22. Дыра и void различаются в транспорте (del vs free)
+-- 22. void-ячейка (table.free) в транспорте — void
 r, o = run([[
 _MINUS PROGRAM hostapi22
     ct |xs| = |a|, |c|;
@@ -453,7 +453,7 @@ _END_
 check("tb| приёмник хоста", o == "r1")
 minus.onHost = nil
 
--- 25. P0: table.delete — удаление со сдвигом (плотно), table.del — с дырой
+-- 25. table.delete / table.del — одна команда, удаление со сдвигом (вердикт владельца)
 r, o = run([[
 _MINUS PROGRAM hostapi25
     ct |xs| = |a|, |b|, |c|, |d|;
@@ -476,7 +476,7 @@ _MINUS PROGRAM hostapi25
     write tb|ys|^|2|;
 _END_
 ]])
-check("table.delete со сдвигом / table.del с дырой", o == "3;c;4; ;d;3;c")
+check("table.delete / table.del — одна команда со сдвигом", o == "3;c;3;c; ;3;c")
 
 -- 26. P0: function.get возвращает КОД функции; roundtrip function.get -> fft
 r, o = run([[
@@ -1309,7 +1309,7 @@ _MINUS PROGRAM hostapi39u
 _END_
 ]])
 check("table: add(обе формы)/del/delete/free/compress/get, delete в блоках, control-близнецы",
-  o == "4 5 5 3 3 [c] 2 [ ] [ ] 2 3 [9] 2")
+  o == "4 5 4 3 3 [c] 2 [ ] [ ] 2 3 [9] 2")
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
