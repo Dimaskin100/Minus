@@ -1164,7 +1164,7 @@ _MINUS PROGRAM hostapi39r
     end;
     cv |r| = |7| _mx_ |9|;
     write | |;
-    write |[|; write vn; write tn; write |]|;
+    write |[|; write |vn|; write |tn|; write |]|;
     write | |;
     write |[|; write name; write |]|;
     write | |;
@@ -1177,7 +1177,7 @@ _MINUS PROGRAM hostapi39r
     write |[|; write fn; write |]|;
 _END_
 ]])
-check("самоидентификация: fn/bn/tyn/on, name, vn/tn — void, затенение fn",
+check("самоидентификация: fn/bn/tyn/on, name; |vn|/|tn| вне контекста — void",
   o == "cfg.who / cfg [  ] pt mx [  ] [hostapi39r] [id2] [shadow]")
 
 -- 39s. Локальность: cv в телах cf/co — глобал; в блоке — поле блока; cty — один раз
@@ -1223,22 +1223,22 @@ check("локальность: cv в cf/co — глобал, cty-поле, l.cv 
 -- 39t. vn/tn (вердикт владельца): vn в пределах cv/set, tn в пределах ct
 r, o = run([[
 _MINUS PROGRAM hostapi39t
-    cv |x| = vn;
+    cv |x| = v|vn|;
     write |[|; write v|x|; write |]|;
     write | |;
-    cv |y| = vn _+_ |1|;
+    cv |y| = v|vn| _+_ |1|;
     write |[|; write v|y|; write |]|;
     write | |;
-    set>v|y| = vn;
+    set>v|y| = v|vn|;
     write |[|; write v|y|; write |]|;
     write | |;
     ct |list| = |tn|, |a|;
     write |[|; write tb|list|^|1|; write tb|list|^|2|; write |]|;
     write | |;
-    write |[|; write vn; write tn; write |]|;
+    write |[|; write |vn|; write | |; write tn; write |]|;
     write | |;
     cty |pt|;
-        write |vn=|; write vn; write |,tyn=|; write tyn;
+        write |vn=|; write v|vn|; write |,tyn=|; write tyn;
         return |true|;
     end;
     cv |p| = pt;
@@ -1248,8 +1248,8 @@ _MINUS PROGRAM hostapi39t
     write |[|; write tb|l2|^|1|; write |]|;
 _END_
 ]])
-check("vn в cv/set, tn в ct, наследование в cty, затенение, вне — void",
-  o == "[x] [y1] [y] [lista] [  ] vn=p,tyn=pt [shadow]")
+check("vn/tn — переменные: v|vn| в cv/set, |tn| в ct, наследование, затенение",
+  o == "[x] [y1] [y] [lista] [  tn] vn=p,tyn=pt [shadow]")
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
