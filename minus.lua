@@ -1147,6 +1147,7 @@ function callFunction(env, ctx, name, args)
   local f = env.funcs[name]
   if not f then
     local blk, fn = name:match("^(%w+)%.(%w+)$")
+    if blk == "b" then blk = ctx and ctx.declBlock end -- b.имя — свой блок
     local B = blk and env.blocks[blk]
     if B and B.funcs and B.funcs[fn] then f = B.funcs[fn] end
   end
@@ -1633,6 +1634,7 @@ local function execCmd(text, env, ctx)
       local f = env.funcs[name]
       if not f then
         local blk, fn = name:match("^(%w+)%.(%w+)$")
+        if blk == "b" then blk = ctx and ctx.declBlock end -- b.имя — свой блок
         local B = blk and env.blocks[blk]
         if B and B.funcs then f = B.funcs[fn] end
       end
@@ -1736,9 +1738,19 @@ local function execCmd(text, env, ctx)
         if lenv.funcs[fname] then fenv = lenv; break end
       end
     end
-    local bfn = dotblk and env.blocks[dotblk]
-      and env.blocks[dotblk].funcs and env.blocks[dotblk].funcs[dotfn]
-    if fenv.funcs[fname] or bfn then
+    local lookup = (dotblk == "b") and (ctx and ctx.declBlock) or dotblk
+    local function blockFn(blk, fn)
+      local B = blk and env.blocks[blk]
+      return (B and B.funcs and B.funcs[fn]) and true or false
+    end
+    local bfn = lookup and dotfn and blockFn(lookup, dotfn)
+    local lexname
+    if not fenv.funcs[fname] and not bfn then
+      -- голое имя внутри функции блока — сосед по лексической привязке (как b.)
+      local lblk = ctx and ctx.declBlock
+      if lblk and blockFn(lblk, fname) then lexname = lblk .. "." .. fname end
+    end
+    if fenv.funcs[fname] or bfn or lexname then
       local args = {}
       local rest = afterKeyword(text, head)
       if rest ~= "" then
@@ -1752,8 +1764,10 @@ local function execCmd(text, env, ctx)
       end
       if fenv.funcs[fname] then
         callFunction(fenv, ctx, fname, args)
+      elseif bfn then
+        callFunction(env, ctx, lookup .. "." .. dotfn, args)
       else
-        callFunction(env, ctx, head, args)
+        callFunction(env, ctx, lexname, args)
       end
     end
     -- иначе — закон несуществующей команды: уже отдана hook
@@ -1934,6 +1948,11 @@ local function hostCallCmd(text, env, ctx, line)
   local function isCoreName(n)
     if env.funcs[n] then return true end
     if ctx and ctx.localFuncs and ctx.localFuncs[n] then return true end
+    -- функция блока по голому имени: лексическая привязка (как b.)
+    if ctx and ctx.declBlock then
+      local B = env.blocks[ctx.declBlock]
+      if B and B.funcs and B.funcs[n] then return true end
+    end
     if n:find(".", 1, true) then return true end -- блок.функция, блок.тип
     for _, lenv in pairs(I.libs) do
       if lenv.funcs[n] then return true end

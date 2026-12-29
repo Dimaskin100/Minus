@@ -1311,5 +1311,58 @@ _END_
 check("table: add(обе формы)/del/delete/free/compress/get, delete в блоках, control-близнецы",
   o == "4 5 4 3 3 [c] 2 [ ] [ ] 2 3 [9] 2")
 
+-- 39v. Функции и блоки: аргументы, fft-roundtrip, рекурсия, лексика блока
+r, o = run([[
+_MINUS PROGRAM hostapi39v
+    cf |add2|;
+        return |arg1| _+_ |arg2|;
+    end;
+    write function.call |add2| |1| |2|;
+    write | |;
+    function.get>v|src| |add2|;
+    fft |add3| v|src|;
+    write function.call |add3| |7|, |1|;
+    write | |;
+    cf |fact|;
+        if |arg1| _<=_ |1|;
+            return |1|;
+        end;
+        set>v|m| = |arg1| _-_ |1|;
+        return |arg1| _*_ function.call |fact| |m|;
+    end;
+    write function.call |fact| |5|;
+    write | |;
+    block |cfg|;
+        cf |hello|;
+            write |CALLED|;
+        end;
+        cf |caller|;
+            hello;
+            b.hello;
+        end;
+    end;
+    write function.call |cfg.caller| |void|;
+    write | |;
+    cf |mkblk|;
+        block |inner|;
+            cv |v9| = |77|;
+        end;
+    end;
+    function.call |mkblk| |void|;
+    write |[|; write inner.v|v9|; write |]|;
+    write | |;
+    block |bty|;
+        cty |pt|;
+            cv |f| = |ok|;
+            return |true|;
+        end;
+    end;
+    cv |p| = bty.pt;
+    write |[|; write p.v|f|; write |]|;
+_END_
+]])
+check("функции: вызов/fft-roundtrip/рекурсия; блок: голый и b. вызов соседа, блок в функции, cty в блоке",
+  o == "3 8 120 CALLEDCALLED  [77] [ok]")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
