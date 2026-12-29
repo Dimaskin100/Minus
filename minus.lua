@@ -529,6 +529,8 @@ local function getVar(env, ctx, name)
   -- глобальное/локальное создание затеняет контекстное
   if name == "name" then return VText((ctx and ctx.libName) or env.name) end
   if name == "fn" then return (ctx and ctx.func) and VText(ctx.func) or VOID end
+  if name == "vn" then return (ctx and ctx.vn) and VText(ctx.vn) or VOID end
+  if name == "tn" then return (ctx and ctx.tn) and VText(ctx.tn) or VOID end
   return nil
 end
 
@@ -829,7 +831,9 @@ local function readWordTerm(env, ctx, word, toks, pos)
     if word == "bn" then return ctx and ctx.declBlock and VText(ctx.declBlock) or VOID, pos end
     if word == "tyn" then return ctx and ctx.typ and VText(ctx.typ) or VOID, pos end
     if word == "on" then return ctx and ctx.op and VText(ctx.op) or VOID, pos end
-    return VOID, pos -- vn/tn вне контекста чтения
+    if word == "vn" then return ctx and ctx.vn and VText(ctx.vn) or VOID, pos end
+    if word == "tn" then return ctx and ctx.tn and VText(ctx.tn) or VOID, pos end
+    return VOID, pos -- вне контекста чтения
   end
   if word == "name" then
     local v = getVar(env, ctx, "name")
@@ -1233,7 +1237,8 @@ instantiateType = function(env, ctx, name, args)
     local map = {}
     for _, f in ipairs(def.fields) do map[f] = VOID end
     local nctx = { locals = {}, instance = map, typ = name,
-                   libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock }
+                   libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock,
+                   vn = ctx and ctx.vn or nil }
     if args and #args > 0 then
       nctx.locals["arg"] = args[1]
       for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
@@ -1376,14 +1381,21 @@ local function execCmd(text, env, ctx)
       if expr ~= "" then
         -- создание экземпляра типа: cv |x| = typename ...; — readWordTerm
         -- уже инстанцирует тип в выражении, второй вызов давал двойное тело
+        -- vn: имя переменной в пределах cv (вердикт владельца)
+        local saved = ctx and ctx.vn or nil
+        if ctx then ctx.vn = name end
         v = evalExprStr(env, ctx, expr)
+        if ctx then ctx.vn = saved end
       end
       declareVar(env, ctx, name, v)
     end
   elseif head == "set" then
     local target, expr = text:match("^set>v|([^|]+)|%s*=%s*(.*)$")
     if target and expr ~= nil then
+      local saved = ctx and ctx.vn or nil
+      if ctx then ctx.vn = target end -- vn в пределах set (вердикт владельца)
       setVar(env, ctx, target, evalExprStr(env, ctx, expr))
+      if ctx then ctx.vn = saved end
     else
       local kind, name, expr2 = text:match("^set%s+|(%w+)|%s+([^=]+)%s*=%s*(.+)$")
       if kind == "variable" and name and expr2 then
@@ -1393,7 +1405,12 @@ local function execCmd(text, env, ctx)
           local nv = getVar(env, ctx, vn)
           name = nv and valToStr(nv) or vn
         end
-        if name ~= "" then setVar(env, ctx, name, evalExprStr(env, ctx, expr2)) end
+        if name ~= "" then
+          local saved = ctx and ctx.vn or nil
+          if ctx then ctx.vn = name end
+          setVar(env, ctx, name, evalExprStr(env, ctx, expr2))
+          if ctx then ctx.vn = saved end
+        end
       end
     end
   elseif head == "variable.get" then
@@ -1461,6 +1478,8 @@ local function execCmd(text, env, ctx)
     local nameTok, r = nextTokStr(rest)
     local name = pipeVal(nameTok)
     if name and r and trim(r):sub(1, 1) == "=" then
+      local saved = ctx and ctx.tn or nil
+      if ctx then ctx.tn = name end -- tn в пределах ct (вердикт владельца)
       local list = {}
       local items = splitArgs(trim(r):sub(2))
       for _, it in ipairs(items) do
@@ -1471,6 +1490,7 @@ local function execCmd(text, env, ctx)
         end
       end
       declareTable(env, ctx, name, list)
+      if ctx then ctx.tn = saved end
     end
   elseif head == "table.add" then
     local kind, name = text:match("^table.add>(t[bl])|([^|]+)|")

@@ -1220,5 +1220,36 @@ _END_
 check("локальность: cv в cf/co — глобал, cty-поле, l.cv — поле блока, cty-тело один раз",
   o == "[field] [fromfn] [fromop] [inblk] [ ] [lblk]")
 
+-- 39t. vn/tn (вердикт владельца): vn в пределах cv/set, tn в пределах ct
+r, o = run([[
+_MINUS PROGRAM hostapi39t
+    cv |x| = vn;
+    write |[|; write v|x|; write |]|;
+    write | |;
+    cv |y| = vn _+_ |1|;
+    write |[|; write v|y|; write |]|;
+    write | |;
+    set>v|y| = vn;
+    write |[|; write v|y|; write |]|;
+    write | |;
+    ct |list| = |tn|, |a|;
+    write |[|; write tb|list|^|1|; write tb|list|^|2|; write |]|;
+    write | |;
+    write |[|; write vn; write tn; write |]|;
+    write | |;
+    cty |pt|;
+        write |vn=|; write vn; write |,tyn=|; write tyn;
+        return |true|;
+    end;
+    cv |p| = pt;
+    write | |;
+    cv |tn| = |shadow|;
+    ct |l2| = |tn|;
+    write |[|; write tb|l2|^|1|; write |]|;
+_END_
+]])
+check("vn в cv/set, tn в ct, наследование в cty, затенение, вне — void",
+  o == "[x] [y1] [y] [lista] [  ] vn=p,tyn=pt [shadow]")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
