@@ -1413,6 +1413,13 @@ local function execCmd(text, env, ctx)
     if orig and twin and orig ~= "b" and not orig:find("%.") then
       env.twins[twin] = resolveTwin(env, orig)
     end
+  elseif head == "variable.control" or head == "control" then
+    -- control — синоним variable.control (вердикт открытого пункта)
+    local ws = splitArgs(afterKeyword(text, head))
+    local orig, twin = refName(ws[1]), refName(ws[2])
+    if orig and twin and orig ~= "b" and not orig:find("%.") then
+      env.twins[twin] = resolveTwin(env, orig)
+    end
   elseif head == "table.control" then
     local ws = splitArgs(afterKeyword(text, "table.control"))
     local orig, twin = refName(ws[1]), refName(ws[2])
@@ -1481,6 +1488,13 @@ local function execCmd(text, env, ctx)
   elseif head == "table.add" then
     local kind, name = text:match("^table.add>(t[bl])|([^|]+)|")
     local rest = text:match("^table.add>t[bl]|[^|]+|%s*(.+)$")
+    if not kind then
+      -- форма без приёмника: table.add |имя| |значение|; — тот же append
+      local ws0 = splitArgs(afterKeyword(text, "table.add"))
+      name = pipeVal(ws0[1])
+      rest = ws0[2]
+      kind = name and rest and "tb" or nil
+    end
     if kind and name and rest then
       local v = evalExprStr(env, ctx, rest)
       local list = getTable(env, ctx, name)
@@ -1658,20 +1672,32 @@ local function execCmd(text, env, ctx)
     local kind, name = (ws[1] or ""):match("^(%w+)|(.*)|$")
     if kind == "vl" then
       if name ~= "b" then
+        local blk, key = name:match("^(%w+)%.(%w+)$")
+        local B = blk and getBlockData(env, blk)
+        if B then
+          B.vars[key] = nil -- блок.имя: поле блока
+        else
+          name = resolveTwin(env, name)
+          for tw, o in pairs(env.twins) do
+            if o == name then env.twins[tw] = nil end
+          end
+          env.vars[name] = nil
+          if ctx and ctx.locals then ctx.locals[name] = nil end
+        end
+      end
+    elseif kind == "tl" then
+      local blk, key = name:match("^(%w+)%.(%w+)$")
+      local B = blk and getBlockData(env, blk)
+      if B then
+        B.tabs[key] = nil -- блок.имя: таблица блока
+      else
         name = resolveTwin(env, name)
         for tw, o in pairs(env.twins) do
           if o == name then env.twins[tw] = nil end
         end
-        env.vars[name] = nil
-        if ctx and ctx.locals then ctx.locals[name] = nil end
+        env.tabs[name] = nil
+        if ctx and ctx.localTabs then ctx.localTabs[name] = nil end
       end
-    elseif kind == "tl" then
-      name = resolveTwin(env, name)
-      for tw, o in pairs(env.twins) do
-        if o == name then env.twins[tw] = nil end
-      end
-      env.tabs[name] = nil
-      if ctx and ctx.localTabs then ctx.localTabs[name] = nil end
     elseif kind == "fl" then env.funcs[name] = nil
     elseif kind == "bl" then
       -- bl|b| — базовая сущность: молча игнорируется

@@ -1251,5 +1251,65 @@ _END_
 check("vn/tn — переменные: v|vn| в cv/set, |tn| в ct, наследование, затенение",
   o == "[x] [y1] [y] [lista] [  tn] vn=p,tyn=pt [shadow]")
 
+-- 39u. Table-команды, control и удаление (в т.ч. точечные имена в блоках)
+r, o = run([[
+_MINUS PROGRAM hostapi39u
+    ct |t| = |a|, |b|, |c|;
+    table.add |t| |d|;
+    write tb|t|;
+    write | |;
+    table.add |t| tl|t|;
+    write tb|t|;
+    write | |;
+    table.del |t| |2|;
+    write tb|t|;
+    write | |;
+    table.compress |t|;
+    write tb|t|;
+    write | |;
+    table.free |t| |1|;
+    write tb|t|;
+    write | |;
+    table.delete |t| |1|;
+    table.get>v|e| |t| |1|;
+    write |[|; write v|e|; write |]|;
+    write | |;
+    table.get>v|n| |t|;
+    write v|n|;
+    write | |;
+    block |cfg|;
+        cv |x| = |1|;
+        ct |list| = |a|;
+    end;
+    table.add>tb|cfg.list| |c|;
+    delete tl|cfg.list|;
+    write |[|; write cfg.tb|list|; write |]|;
+    write | |;
+    delete vl|cfg.x|;
+    write |[|; write cfg.v|x|; write |]|;
+    write | |;
+    cv |a1| = |1|;
+    control |a1| |b2|;
+    set>v|b2| = |2|;
+    write v|a1|;
+    write | |;
+    cv |c3| = |0|;
+    variable.control |b2| |c3|;
+    set>v|c3| = |3|;
+    write v|a1|;
+    write | |;
+    delete vl|a1|;
+    set>v|b2| = |9|;
+    write |[|; write v|b2|; write |]|;
+    write | |;
+    ct |tt| = |x|;
+    table.control |tt| |uu|;
+    table.add>tb|uu| |y|;
+    write tb|tt|;
+_END_
+]])
+check("table: add(обе формы)/del/delete/free/compress/get, delete в блоках, control-близнецы",
+  o == "4 5 5 3 3 [c] 2 [ ] [ ] 2 3 [9] 2")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
