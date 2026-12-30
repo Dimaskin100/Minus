@@ -1489,5 +1489,48 @@ write function.call |f>x|;
 _END_]])
 check("запреты имён: runtime молча игнорирует объявление (блок и функция не созданы)", o == " ; ")
 
+-- добавление в блок по имени через точку (вердикт владельца): cv/ct/cf/co/cty |блок.имя|
+r, o = run([[_MINUS PROGRAM blockdot
+    block |bk|;
+    end;
+    cv |bk.a| = |1|;
+    cv |bk.b|;
+    ct |bk.t| = |x|;
+    cf |bk.f|;
+        return |F|;
+    end;
+    co |bk.op|;
+        return tb|arg|^|1| _+_ tb|arg|^|2|;
+    end;
+    cty |bk.ty|;
+        cv |fld| = |ok|;
+    end;
+    set>v|bk.a| = |9|;
+    table.add>tb|bk.t| |y|;
+    write bk.v|a|; write |;|;
+    write bk.v|b|; write |;|;
+    write bk.tb|t|; write |;|;
+    write function.call |bk.f|; write |;|;
+    cv |s| = |1| _bk.op_ |2|;
+    write v|s|; write |;|;
+    cv |p| = bk.ty|d|;
+    write p.v|fld|;
+_END_]])
+check("добавление в блок через точку: cv/ct/cf/co/cty, set, table.add, чтение (v|блок.имя| и блок.v|)",
+  o == "9; ;{x y};F;3;ok")
+
+r, o = run([[_MINUS PROGRAM blockdot2
+    block |bk|;
+    end;
+    cf |put|;
+        cv |bk.fromfn| = |Z|;
+        return |done|;
+    end;
+    write function.call |put|;
+    write |;|;
+    write bk.v|fromfn|;
+_END_]])
+check("добавление в блок через точку из тела функции", o == "done;Z")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
