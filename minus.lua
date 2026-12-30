@@ -722,7 +722,7 @@ end
 
 local callCustomOp -- форвард: определён в разделе функций
 
-local function applyOp(env, op, a, b)
+local function applyOp(env, ctx, op, a, b)
   if op == "+" then
     if a.t == "number" and b.t == "number" then return VNum(a.v + b.v) end
     -- void в арифметике = 0 (вердикт владельца): void _+_ 5 = 5;
@@ -793,7 +793,7 @@ local function applyOp(env, op, a, b)
   elseif op == "%" then
     return VBool(truthy(a) or truthy(b))
   end
-  return callCustomOp(env, nil, op, a, b)
+  return callCustomOp(env, ctx, op, a, b)
 end
 
 -- чтение по термину-слову: tb/tl/fl/vl/bl, name.v|key|, name.tab|key|,
@@ -1058,7 +1058,7 @@ local function parseExpr(env, ctx, toks, pos)
       end
       v = (e ~= nil) and e or VOID
     else
-      v = applyOp(env, t.s, v, rhs)
+      v = applyOp(env, ctx, t.s, v, rhs)
     end
   end
   return v, pos
@@ -1126,6 +1126,10 @@ end
 
 function callCustomOp(env, ctx, name, a, b)
   local body = env.ops[name]
+  if not body and ctx and ctx.declBlock then
+    -- операция блока: сосед по лексической привязке (как b.фн, вердикт владельца)
+    body = env.ops[ctx.declBlock .. "." .. name]
+  end
   if body then
     I.depth = (I.depth or 0) + 1
     if I.depth > (minus.depthLimit or 5000) then
@@ -1926,7 +1930,12 @@ local function declareBlk(head, text, body, llocal, env, ctx)
         end
       else
         if not isReservedFor(env, "op", name) then
-          env.ops[name] = body
+          if ctx and ctx.inBlockDecl then
+            -- операция блока: снаружи только по квалификатору _блок.имя_ (вердикт владельца)
+            env.ops[ctx.inBlockDecl .. "." .. name] = body
+          else
+            env.ops[name] = body
+          end
         end
       end
     end

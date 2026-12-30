@@ -1532,5 +1532,30 @@ r, o = run([[_MINUS PROGRAM blockdot2
 _END_]])
 check("добавление в блок через точку из тела функции", o == "done;Z")
 
+-- операции в блоках (вердикт владельца): v|json|_json.add_v|data|
+r, o = run([[_MINUS PROGRAM blkop
+    block |json|;
+        co |add|;
+            return tb|arg|^|1| _+_ tb|arg|^|2|;
+        end;
+        cf |wrap|;
+            return |1| _add_ |2|;
+        end;
+    end;
+    cv |json| = |10|;
+    cv |data| = |5|;
+    cv |r| = v|json| _json.add_v|data|;
+    write v|r|; write |;|;
+    write function.call |json.wrap|; write |;|;
+    cf |outer|;
+        return |1| _add_ |2|;
+    end;
+    write function.call |outer|; write |;|;
+    cv |x| = |1| _add_ |2|;
+    write v|x|;
+_END_]])
+check("операции в блоках: _блок.имя_ снаружи, голое имя внутри (лексич. сосед), снаружи — void",
+  o == "15;3; ; ")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
