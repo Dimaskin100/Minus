@@ -1654,5 +1654,20 @@ _MINUS PROGRAM hostapi36
 _END_]])
 check("хуков нет: неизвестная команда -> void", o == " ")
 
+-- параметр: первый слот типа прописан программистом и не изменяется кодом
+r, o = run([[
+_MINUS PROGRAM hostapi37
+    cty |pt|;
+        cv |x| = |параметр|;
+        set>v|параметр| = |hack|;
+        cv |y| = |arg2|;
+        return |true|;
+    end;
+    cv |p| = pt|7|^|9|;
+    write p.v|x|;
+    write p.v|y|;
+_END_]])
+check("параметр типа: первый слот, кодом не изменяется", o == "79")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

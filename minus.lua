@@ -37,6 +37,8 @@ minus.baseDir   = ""
 -- обязательна. Возврат хука — результат команды (void — прежний закон: молча).
 -- Типы: форма имя|arg1|^|arg2| (и ^v|перем|); цепочка из ^ не продолжается —
 -- максимум два слота, лишнее отбрасывается; блоки — тот же закон (блок.тип|...|).
+-- Первый слот в теле cty — "параметр": прописан программистом, кодом не изменяется;
+-- arg/arg1 — алиасы первого слота, arg2 — второй слот.
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -581,6 +583,7 @@ end
 -- запись переменной; dotted имя пишет в блок
 local function setVar(env, ctx, name, value)
   name = resolveTwin(env, name)
+  if name == "параметр" and ctx and ctx.typ then return end -- параметр типа неизменяем кодом
   local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     if blk == "b" then blk = ctx and ctx.declBlock end
@@ -1260,6 +1263,7 @@ instantiateType = function(env, ctx, name, args)
                    vn = ctx and ctx.vn or nil }
     if args and #args > 0 then
       nctx.locals["arg"] = args[1]
+      nctx.locals["параметр"] = args[1] -- первый слот: прописан программистом (вердикт владельца)
       for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
       nctx.localTabs = { arg = {} }
       for i2, a in ipairs(args) do nctx.localTabs.arg[i2] = a end
