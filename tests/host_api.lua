@@ -1565,7 +1565,7 @@ check("операции в блоках: _блок.имя_ снаружи, го�
 do
   local seen = {}
   minus.minusOperation = function(req)
-    seen[#seen+1] = (req.operator[1] or "?") .. "/" .. tostring(req.operator[2])
+    seen[#seen+1] = tostring(req.operator[1]) .. "/" .. tostring(req.operator[2])
     if req.operator[2] == "ping" then return "pong" end
     return nil
   end
@@ -1581,8 +1581,8 @@ do
     cv |s| = |1| _ping_ |2|;
     write v|s|;
 _END_]])
-  check("minusOperation: req.operator = {блок, имя} (глобальная оп — блок \"\")",
-    o == "blk;pong" and seen[1] == "/ping")
+  check("minusOperation: req.operator = {блок, имя} (глобальная оп — блок nil)",
+    o == "blk;pong" and seen[1] == "nil/ping")
   minus.minusOperation = nil
 end
 

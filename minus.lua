@@ -25,10 +25,10 @@ minus.baseDir   = ""
 -- Event-driven API (канон Build 2): ядро вызывает minus(cmd, args, body);
 -- хост подключает колбэки:
 --   minus.onHost         = function(cmd, args, body) -> status, result
---                          cmd = {блок, команда, ссылка_возврата}
---   minus.minusType      = function(type, arg) -> map; type = {блок, имя_типа}
+--                          cmd = {блок|nil, команда, ссылка_возврата}
+--   minus.minusType      = function(type, arg) -> map; type = {блок|nil, имя_типа}
 --   minus.minusOperation = function(req) -> значение
---                          req.operator = {блок, имя_операции}, req.args = {one, two}
+--                          req.operator = {блок|nil, имя_операции}, req.args = {one, two}
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -1153,7 +1153,7 @@ function callCustomOp(env, ctx, name, a, b)
   if opfn then
     -- контракт хоста (вердикт владельца): operator = {блок, операция}, args = {one, two}
     local qblk, qname = name:match("^(%w+)%.(%w+)$")
-    local blk = qblk or (ctx and ctx.declBlock) or ""
+    local blk = qblk or (ctx and ctx.declBlock) or nil
     local ok, r = pcall(opfn, { operator = { blk, qname or name }, args = { a, b } })
     if ok and r ~= nil then
       if type(r) == "table" and r.t then return r end
@@ -1271,7 +1271,7 @@ instantiateType = function(env, ctx, name, args)
   if tfn then
     local blk, nm = name:match("^(%w+)%.(%w+)$")
     local ok, map = pcall(tfn,
-      { blk or (ctx and ctx.declBlock) or "", nm or name }, args or {})
+      { blk or (ctx and ctx.declBlock) or nil, nm or name }, args or {})
     if ok and type(map) == "table" then
       local norm = {}
       for k, v in pairs(map) do norm[k] = vFromLua(v, name) end
@@ -2075,7 +2075,7 @@ local function hostCallCmd(text, env, ctx, line)
 
   local rest = select(2, nextTokStr(text))
   local args = splitArgs(rest)
-  local cmd = { (ctx and ctx.declBlock) or "", cname, target }
+  local cmd = { (ctx and ctx.declBlock) or nil, cname, target }
 
   local cb = getHostCb()
   if minus._manual then
