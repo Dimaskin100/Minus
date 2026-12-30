@@ -50,18 +50,18 @@ minus.minusOperation = nil
 -- 2. minusType(type, arg): type = {блок, имя_типа}
 minus.minusType = function(tinfo, arg)
   if tinfo[2] == "hostPoint" then
-    return { x = arg[1] or 0 }
+    return { x = arg[1] or 0, y = arg[2] or 0 }
   end
   return nil
 end
 r, o = run([[
 _MINUS PROGRAM hostapi3
-    cv |p| = hostPoint |4|;
+    cv |p| = hostPoint |4| |5|;
     write p.v|x|;
     write p.v|y|;
 _END_
 ]])
-check("minusType (один аргумент)", o == "4 ")
+check("minusType", o == "45")
 
 -- createType перекрывает minusType
 r, o = run([[
@@ -779,36 +779,51 @@ local lbt = minus.link("tl|blk.bt|")
 check("link tl-строка блок", type(lbt) == "table" and lbt[1] and tostring(lbt[1].v) == "9")
 check("link tl-строка нет таблицы", minus.link("tl|nosuch|") == nil)
 
--- 39. Один аргумент типа (вердикт владельца): литера или переменная
+-- 39. Двухслотовый вызов типов (вердикт владельца): имя|data|^|argument| —
+-- литеральный слот data + динамический слот argument, как индексация таблиц
 r, o = run([[
 _MINUS PROGRAM hostapi39
     cty |sum2|;
-        return |arg| _+_ |arg|;
+        return tb|arg|^|1| _+_ tb|arg|^|2|;
     end;
-    cv |s| = sum2|3|;
+    cv |s| = sum2|3|^|4|;
     write v|s|;
     write |;|;
-    write sum2|3|;
+    write sum2|3|^|4|;
     write |;|;
     cv |i| = |5|;
-    cv |s2| = sum2|i|;
+    cv |s2| = sum2|3|^v|i|;
     write v|s2|;
 _END_
 ]])
-check("один аргумент типа (литера и динамика)", o == "6;6;10")
+check("двухслотовый вызов cty (литера + динамика)", o == "7;7;8")
+
+-- цепочка из ^ не продолжается: третий слот — индексация результата, не аргумент
+r, o = run([[
+_MINUS PROGRAM hostapi39x
+    cty |sum2|;
+        return tb|arg|^|1| _+_ tb|arg|^|2|;
+    end;
+    cv |s3| = sum2|3|^|4|^|5|;
+    write v|s3|;
+_END_
+]])
+check("цепочка ^ у типа не продолжается", o == " ")
 
 -- экземпляр через двухслотовую форму: return |true| -> поля
 r, o = run([[
 _MINUS PROGRAM hostapi39b
     cty |pt|;
-        cv |x| = |arg|;
+        cv |x| = tb|arg|^|1|;
+        cv |y| = tb|arg|^|2|;
         return |true|;
     end;
-    cv |p| = pt|7|;
+    cv |p| = pt|7|^|9|;
     write p.v|x|;
+    write p.v|y|;
 _END_
 ]])
-check("один аргумент: экземпляр с полями", o == "7")
+check("двухслотовый вызов: экземпляр с полями", o == "79")
 
 -- minusType: tinfo = {блок, тип}, arg = {data, argument}
 minus.minusType = function(tinfo, arg)
@@ -817,20 +832,20 @@ minus.minusType = function(tinfo, arg)
 end
 r, o = run([[
 _MINUS PROGRAM hostapi39c
-    cv |p| = hpt|4|;
+    cv |p| = hpt|4|^|5|;
     write p.v|hx|;
     write p.v|hy|;
 _END_
 ]])
-check("minusType: один аргумент", o == "4 ")
+check("minusType: двухслотовый вызов", o == "45")
 minus.minusType = nil
 
--- лишние аргументы типа отбрасываются (один аргумент — вердикт владельца)
+-- старая запятая-форма и arg1/argN сохранены
 r, o = run([[
 _MINUS PROGRAM hostapi39d
     cty |pt2|;
-        cv |x| = |arg|;
-        cv |y| = tb|arg|^|2|;
+        cv |x| = |arg1|;
+        cv |y| = |arg2|;
         return |true|;
     end;
     cv |p| = pt2 |1|, |2|;
@@ -838,29 +853,30 @@ _MINUS PROGRAM hostapi39d
     write p.v|y|;
 _END_
 ]])
-check("лишние аргументы типа отбрасываются", o == "1 ")
+check("старая форма cty сохранена", o == "12")
 
 -- голый вызов типа как команда: тело исполняется, результат отбрасывается
 r, o = run([[
 _MINUS PROGRAM hostapi39e
     cty |printer|;
-        write |arg|;
+        write tb|arg|^|1|;
+        write tb|arg|^|2|;
     end;
-    printer|data|;
+    printer|data|^|text|;
 _END_
 ]])
-check("голый вызов типа как команда", o == "data")
+check("голый вызов типа как команда", o == "datatext")
 
 -- голый вызов: динамический слот из переменной, return |true| -> экземпляр отброшен
 r, o = run([[
 _MINUS PROGRAM hostapi39f
     cty |side|;
-        cv |z| = |arg|;
+        cv |z| = tb|arg|^|2|;
         write v|z|;
         return |true|;
     end;
     cv |w| = |9|;
-    side|w|;
+    side|data|^v|w|;
 _END_
 ]])
 check("голый вызов: динамика и отброшенный экземпляр", o == "9")
@@ -869,14 +885,15 @@ check("голый вызов: динамика и отброшенный экз�
 r, o = run([[
 _MINUS PROGRAM hostapi39g
     cty |type|;
-        write |arg|;
+        write tb|arg|^|1|;
+        write tb|arg|^|2|;
     end;
-    type|data|;
+    type|data|^|text|;
     type>v|d| |5|;
     write v|d|;
 _END_
 ]])
-check("тип с именем type: голый вызов, type> жив", o == "datanumber")
+check("тип с именем type: голый вызов, type> жив", o == "datatextnumber")
 
 -- команда может называться local
 r, o = run([[
@@ -1186,7 +1203,7 @@ _MINUS PROGRAM hostapi39s
         cv |f| = |field|;
         return |true|;
     end;
-    cv |p| = pt|d|;
+    cv |p| = pt|d|^|t|;
     write |[|; write p.v|f|; write |]|;
     write | |;
     cf |mk|;
@@ -1414,16 +1431,16 @@ minus.setReader(function() return "hello" end)
 r, o = run([[_MINUS PROGRAM hostapi26
     cty |func|;
         l.cv |answer|;
-        function.call>l.v|answer| v|arg|;
+        function.call>l.v|answer| tb|arg|^|1|, tb|arg|^|2|;
         return l.v|answer|;
     end;
     cf |function|;
         l.cv |answer|;
-        write |text|;
+        write tb|arg|^|1|;
         get>l.v|answer|;
         return l.v|answer|;
     end;
-    write func|function|;
+    write func|function|^|text|;
 _END_]])
 check("мощь Minus: cty вызывает функцию из arg, l.-локали вызова, function.call>l.v|, имя-выражение",
   o == "texthello")
@@ -1613,7 +1630,7 @@ _END_]])
 end
 
 -- хук неизвестных команд: cf |unknown| — ядро вызывает его сам;
--- tb|arg|^|1| — имя команды, tb|arg|^|2|..^|N| — аргументы
+-- tb|arg|^|1| — имя команды, tb|arg|^|2|..^|N| — аргументы (плоско)
 r, o = run([[
 _MINUS PROGRAM hostapi35
     cf |unknown|;
