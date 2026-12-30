@@ -1444,5 +1444,50 @@ _END_
 ]])
 check("function.call: приёмники >v| и >tb|, перезапись и append", o == "5;9")
 
+-- символьные запреты имён (вердикт владельца): блок без точки, функция без '>', операция без '_'
+do
+  local errs = minus.errors([[_MINUS PROGRAM nmerrs
+block |a.b|;
+end;
+cf |f>x|;
+end;
+co |a_b|;
+end;
+_END_]])
+  local dots, gt, us = 0, 0, 0
+  for _, m in ipairs(errs) do
+    if m:find("block name contains dot", 1, true) then dots = dots + 1 end
+    if m:find("function name contains", 1, true) then gt = gt + 1 end
+    if m:find("operation name contains", 1, true) then us = us + 1 end
+  end
+  check("запреты имён: errors сообщает точку в блоке, '>' в функции, '_' в операции",
+    dots == 1 and gt == 1 and us == 1)
+  local ok = minus.errors([[_MINUS PROGRAM nmok
+block |ab|;
+    cv |x| = |1|;
+end;
+cf |fx|;
+    return |1|;
+end;
+co |sum|;
+    return tb|arg|^|1| _+_ tb|arg|^|2|;
+end;
+_END_]])
+  check("запреты имён: корректные имена — ни одной ошибки", #ok == 0)
+end
+
+r, o = run([[_MINUS PROGRAM nmrt
+block |a.b|;
+    cv |x| = |1|;
+end;
+write a.b.v|x|;
+write |;|;
+cf |f>x|;
+    return |R|;
+end;
+write function.call |f>x|;
+_END_]])
+check("запреты имён: runtime молча игнорирует объявление (блок и функция не созданы)", o == " ; ")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

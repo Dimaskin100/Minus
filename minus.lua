@@ -558,6 +558,14 @@ local function isReservedFor(env, kind, name)
   if kind == "block" and minus.blocks[name] then return true end
   if kind == "type" and hostHas(minus.types, name) then return true end
   if kind == "op" and hostHas(minus.operations, name) then return true end
+  -- символьные запреты имён (вердикт владельца): точка в имени блока ломает
+  -- адресацию блок.имя; '>' в имени функции — приёмники вызова/возврата;
+  -- '_' в имени операции — границы операторов _+_, _имя_
+  if type(name) == "string" then
+    if kind == "block" and name:find(".", 1, true) then return true end
+    if kind == "func" and name:find(">", 1, true) then return true end
+    if kind == "op" and name:find("_", 1, true) then return true end
+  end
   return false
 end
 
@@ -2318,12 +2326,18 @@ function minus.errors(src)
           elseif minus.blocks[nm] then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "block name reserved by host: " .. nm }
+          elseif nm and nm:find(".", 1, true) then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "block name contains dot: " .. nm }
           end
         elseif effHead == "cf" then
           local nm = nameOf("cf", ltext)
           if minus.functions[nm] then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "function name reserved by host: " .. nm }
+          elseif nm and nm:find(">", 1, true) then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "function name contains '>': " .. nm }
           end
         elseif effHead == "createType" or effHead == "cty" then
           local nm = nameOf(effHead, ltext)
@@ -2336,6 +2350,9 @@ function minus.errors(src)
           if hostHas(minus.operations, nm) then
             errs[#errs+1] = { line = c.line, arg = effHead, message =
               "operation name reserved by host: " .. nm }
+          elseif nm and nm:find("_", 1, true) then
+            errs[#errs+1] = { line = c.line, arg = effHead, message =
+              "operation name contains '_': " .. nm }
           end
         end
         local body, els, npos, closed = collectUntil(cmds, pos + 1, effHead == "if")
