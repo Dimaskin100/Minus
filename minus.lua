@@ -29,6 +29,8 @@ minus.baseDir   = ""
 --   minus.minusType      = function(type, arg) -> map; type = {блок|nil, имя_типа}
 --   minus.minusOperation = function(req) -> значение
 --                          req.operator = {блок|nil, имя_операции}, req.args = {one, two}
+--   minus.call           = function(имя, ...) -> значение хука;
+--                          нет функции — nil, "hook 'имя' not found"
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -509,7 +511,7 @@ local function getVar(env, ctx, name)
     return VOID
   end
   if name == "void" then return VOID end
-  local blk, key = name:match("^(%w+)%.(%w+)$")
+  local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     if blk == "b" then blk = ctx and ctx.declBlock end -- b. — самоссылка блока
     local B = blk and getBlockData(env, blk)
@@ -573,7 +575,7 @@ end
 -- запись переменной; dotted имя пишет в блок
 local function setVar(env, ctx, name, value)
   name = resolveTwin(env, name)
-  local blk, key = name:match("^(%w+)%.(%w+)$")
+  local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     if blk == "b" then blk = ctx and ctx.declBlock end
     local B = blk and getBlockData(env, blk)
@@ -604,7 +606,7 @@ local function declareVar(env, ctx, name, value)
     end
     return
   end
-  local blk, key = name:match("^(%w+)%.(%w+)$")
+  local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     local B = getBlockData(env, blk)
     if B then
@@ -637,7 +639,7 @@ local function declareTable(env, ctx, name, list)
     end
     return
   end
-  local blk, key = name:match("^(%w+)%.(%w+)$")
+  local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     local B = getBlockData(env, blk)
     if B and B.tabs[key] == nil then B.tabs[key] = list end
@@ -654,7 +656,7 @@ end
 local function getTable(env, ctx, name)
   if type(name) ~= "string" or name == "" then return nil end
   name = resolveTwin(env, name)
-  local blk, key = name:match("^(%w+)%.(%w+)$")
+  local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     if blk == "b" then blk = ctx and ctx.declBlock end -- b. — самоссылка блока
     local B = blk and getBlockData(env, blk)
@@ -976,9 +978,9 @@ local function readWordTerm(env, ctx, word, toks, pos)
       return VBlkRef(nm), np
     end
   end
-  local dn, dfn = word:match("^(%w+)%.(%w+)$")
+  local dn, dfn = word:match("^(.-)%.(.+)$")
   if dn == "function" then
-    dfn = word:match("^function%.(%w+)$"); dn = nil
+    dfn = word:match("^function%.(.+)$"); dn = nil
   elseif dfn and (dfn == "v" or dfn == "tb" or dfn == "name") then
     dfn = nil -- блок.v|...|, блок.tb|...|, l.name — не вызовы
   end
@@ -1152,7 +1154,7 @@ function callCustomOp(env, ctx, name, a, b)
   local opfn = getMinusOpFn()
   if opfn then
     -- контракт хоста (вердикт владельца): operator = {блок, операция}, args = {one, two}
-    local qblk, qname = name:match("^(%w+)%.(%w+)$")
+    local qblk, qname = name:match("^(.-)%.(.+)$")
     local blk = qblk or (ctx and ctx.declBlock) or nil
     local ok, r = pcall(opfn, { operator = { blk, qname or name }, args = { a, b } })
     if ok and r ~= nil then
@@ -1169,7 +1171,7 @@ end
 function callFunction(env, ctx, name, args)
   local f = env.funcs[name]
   if not f then
-    local blk, fn = name:match("^(%w+)%.(%w+)$")
+    local blk, fn = name:match("^(.-)%.(.+)$")
     if blk == "b" then blk = ctx and ctx.declBlock end -- b.имя — свой блок
     local B = blk and env.blocks[blk]
     if B and B.funcs and B.funcs[fn] then f = B.funcs[fn] end
@@ -1269,7 +1271,7 @@ instantiateType = function(env, ctx, name, args)
   end
   local tfn = getMinusTypeFn()
   if tfn then
-    local blk, nm = name:match("^(%w+)%.(%w+)$")
+    local blk, nm = name:match("^(.-)%.(.+)$")
     local ok, map = pcall(tfn,
       { blk or (ctx and ctx.declBlock) or nil, nm or name }, args or {})
     if ok and type(map) == "table" then
@@ -1728,7 +1730,7 @@ local function execCmd(text, env, ctx)
     if dest and name then
       local f = env.funcs[name]
       if not f then
-        local blk, fn = name:match("^(%w+)%.(%w+)$")
+        local blk, fn = name:match("^(.-)%.(.+)$")
         if blk == "b" then blk = ctx and ctx.declBlock end -- b.имя — свой блок
         local B = blk and env.blocks[blk]
         if B and B.funcs then f = B.funcs[fn] end
@@ -1777,7 +1779,7 @@ local function execCmd(text, env, ctx)
     local kind, name = (ws[1] or ""):match("^(%w+)|(.*)|$")
     if kind == "vl" then
       if name ~= "b" then
-        local blk, key = name:match("^(%w+)%.(%w+)$")
+        local blk, key = name:match("^(.-)%.(.+)$")
         local B = blk and getBlockData(env, blk)
         if B then
           B.vars[key] = nil -- блок.имя: поле блока
@@ -1791,7 +1793,7 @@ local function execCmd(text, env, ctx)
         end
       end
     elseif kind == "tl" then
-      local blk, key = name:match("^(%w+)%.(%w+)$")
+      local blk, key = name:match("^(.-)%.(.+)$")
       local B = blk and getBlockData(env, blk)
       if B then
         B.tabs[key] = nil -- блок.имя: таблица блока
@@ -1834,7 +1836,7 @@ local function execCmd(text, env, ctx)
     -- один аргумент -> arg и arg1, несколько -> arg1..argN
     -- (поиск также в изолированных библиотеках: вызов разрешён)
     local fname = head
-    local dotblk, dotfn = head:match("^(%w+)%.(%w+)$")
+    local dotblk, dotfn = head:match("^(.-)%.(.+)$")
     if dotblk == "function" then
       fname = dotfn -- function.имя — вызов при конфликте с командой
     elseif dotblk and not env.funcs[head] then
@@ -2495,6 +2497,37 @@ function minus.start(code)
   I.signal = nil
   if I.stopCount > 0 then I.stopCount = 0 end
   return luaValue(stopValue)
+end
+
+-- minus.call(имя, ...) — вызов функции программы хостом/библиотекой (хук).
+-- Проверка существования обязательна: нет функции — nil, "hook 'имя' not found".
+function minus.call(name, ...)
+  if type(name) ~= "string" then
+    return nil, "hook name must be text"
+  end
+  local found = false
+  if I.env then
+    found = I.env.funcs[name] ~= nil
+    if not found then
+      local blk, fn = name:match("^(.-)%.(.+)$")
+      local B = blk and I.env.blocks[blk]
+      found = (B and B.funcs and B.funcs[fn] ~= nil) or false
+    end
+    if not found then
+      for _, lenv in pairs(I.libs) do
+        if lenv.funcs[name] then found = true; break end
+      end
+    end
+  end
+  if not found then
+    minus.lastError = "hook '" .. name .. "' not found"
+    return nil, minus.lastError
+  end
+  local args = {}
+  for i = 1, select("#", ...) do
+    args[i] = toHostValue((select(i, ...)))
+  end
+  return luaValue(callFunction(I.env, { locals = {} }, name, args))
 end
 
 -- minus.link — расшифровка ссылок (доступ хоста только к чтению)

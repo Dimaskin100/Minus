@@ -1586,5 +1586,36 @@ _END_]])
   minus.minusOperation = nil
 end
 
+-- minus.call: хост вызывает функции программы (хуки); проверка существования обязательна
+do
+  local v1, e1, v2, v3, e3
+  minus.onHost = function(cmd)
+    if cmd[2] == "hostCall" then
+      v1, e1 = minus.call("хук", "x")
+      v2 = minus.call("блок.внутр")
+      v3, e3 = minus.call("нетТакой")
+      return true
+    end
+    return false
+  end
+  r, o = run([[
+_MINUS PROGRAM hostapi34
+    block |блок|;
+        cf |внутр|;
+            return |inside|;
+        end;
+    end;
+    cf |хук|;
+        return |arg| _+_ |!|;
+    end;
+    hostCall;
+    write function.call |блок.внутр| |void|;
+_END_]])
+  check("minus.call: хуки программы из хоста (кириллица в блок.имя)",
+    v1 == "x!" and e1 == nil and v2 == "inside"
+    and v3 == nil and e3 == "hook 'нетТакой' not found" and o == "inside")
+  minus.onHost = nil
+end
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
