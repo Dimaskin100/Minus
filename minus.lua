@@ -31,6 +31,12 @@ minus.baseDir   = ""
 --                          req.operator = {блок|nil, имя_операции}, req.args = {one, two}
 --   minus.call           = function(имя, ...) -> значение хука;
 --                          нет функции — nil, "hook 'имя' not found"
+--
+-- Хуки программы (вердикт владельца): программа объявляет cf |minus| / cf |minusType| /
+-- cf |minusOperation|, ядро вызывает их само (после Lua-колбэков), проверка существования
+-- обязательна: minus(cmd, args) — cmd = {блок, команда, цель}, args — значения;
+-- minusType(type, args) — type = {блок, имя}; minusOperation(operator, args) —
+-- operator = {блок, имя}. Возврат хука — результат команды/операции/типа.
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -803,6 +809,11 @@ end
 -- b./l., vn/tn/fn/bn/tyn/on, true/false/void, числа
 local instantiateType -- форвард: определён в разделе типов
 
+-- слова-маркеры: слово|имя| — не вызов типа программы (хук minusType)
+local NOTATYPE = { tb = true, tl = true, vl = true, fl = true, bl = true,
+  bn = true, vn = true, tn = true, fn = true, on = true,
+  name = true, it = true, v = true, b = true, s = true, n = true, l = true }
+
 local function readWordTerm(env, ctx, word, toks, pos)
   local function peekVal()
     local t = toks[pos]
@@ -910,6 +921,19 @@ local function readWordTerm(env, ctx, word, toks, pos)
         np2 = np + 3
       end
       if np2 > np + 1 then np = np2 end -- неканоничный ^ не съедается: уйдёт в индексацию
+    end
+    local inst = instantiateType(env, ctx, word, args)
+    if inst then return inst, np end
+  end
+  if env.funcs["minusType"] and not NOTATYPE[word]
+     and toks[pos] and toks[pos].k == "val" then
+    -- хук типа программы (вердикт владельца): имя|арг| — неизвестный тип;
+    -- void хука — прежний закон (блок-ссылка/литерал)
+    local args, np = {}, pos
+    while toks[np] and toks[np].k == "val" do
+      local av = getVar(env, ctx, toks[np].s)
+      args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np].s)
+      np = np + 1
     end
     local inst = instantiateType(env, ctx, word, args)
     if inst then return inst, np end
@@ -1165,6 +1189,16 @@ function callCustomOp(env, ctx, name, a, b)
       return VText(tostring(r))
     end
   end
+  if env.funcs["minusOperation"] then
+    -- хук программы (вердикт владельца): cf |minusOperation|; minusOperation(operator, args)
+    local qblk, qname = name:match("^(.-)%.(.+)$")
+    local blk = qblk or (ctx and ctx.declBlock) or nil
+    local r = callFunction(env, { locals = {}, declBlock = ctx and ctx.declBlock },
+      "minusOperation",
+      { VTab({ blk and VText(blk) or VOID, VText(qname or name) }),
+        VTab({ a, b }) })
+    if r and r.t ~= "void" then return r end
+  end
   return VOID
 end
 
@@ -1279,7 +1313,17 @@ instantiateType = function(env, ctx, name, args)
       for k, v in pairs(map) do norm[k] = vFromLua(v, name) end
       return VInst(norm, name)
     end
-    return nil -- тип не опознан хостом: закон void
+  end
+  if env.funcs["minusType"] then
+    -- хук программы (вердикт владельца): cf |minusType|; minusType(type, args)
+    local blk, nm = name:match("^(.-)%.(.+)$")
+    local blkv = blk or (ctx and ctx.declBlock)
+    local r = callFunction(env, { locals = {}, declBlock = ctx and ctx.declBlock },
+      "minusType",
+      { VTab({ blkv and VText(blkv) or VOID, VText(nm or name) }),
+        VTab(args or {}) })
+    if r and r.t ~= "void" then return r end
+    return nil -- тип не опознан: закон void
   end
   return nil
 end
@@ -2079,6 +2123,22 @@ local function hostCallCmd(text, env, ctx, line)
   local args = splitArgs(rest)
   local cmd = { (ctx and ctx.declBlock) or nil, cname, target }
 
+  -- хук программы (вердикт владельца): программа объявляет cf |minus|;
+  -- ядро вызывает minus(cmd, args); проверка существования обязательна —
+  -- нет функции, прежний закон (молча, void в приёмник)
+  local function runProgramHook()
+    if not env.funcs["minus"] then return false end
+    local hargs = {}
+    for _, w in ipairs(args) do hargs[#hargs+1] = evalSingle(env, ctx, w) end
+    local r = callFunction(env, { locals = {}, declBlock = ctx and ctx.declBlock },
+      "minus",
+      { VTab({ (ctx and ctx.declBlock) and VText(ctx.declBlock) or VOID,
+               VText(cname), target and VText(target) or VOID }),
+        VTab(hargs) })
+    writeReceiver(env, ctx, target, (r and r.t ~= "void") and r or VOID)
+    return true
+  end
+
   local cb = getHostCb()
   if minus._manual then
     -- режим контроля: колбэк видит каждую команду; отказ — исполняет ядро
@@ -2094,6 +2154,7 @@ local function hostCallCmd(text, env, ctx, line)
 
   if isCoreName(cname) then return false end -- пользовательская функция: ядро
   if not cb then
+    if runProgramHook() then return true end
     if target then writeReceiver(env, ctx, target, VOID) end
     return true -- несуществующая команда: молча
   end
@@ -2103,6 +2164,7 @@ local function hostCallCmd(text, env, ctx, line)
     writeReceiver(env, ctx, target, toHostValue(result))
     return true
   end
+  if runProgramHook() then return true end
   if target then writeReceiver(env, ctx, target, VOID) end
   return true -- хост отклонил: молча, приёмник получает void
 end

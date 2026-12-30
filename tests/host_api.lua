@@ -1617,5 +1617,39 @@ _END_]])
   minus.onHost = nil
 end
 
+-- хуки программы: cf |minus| / cf |minusType| / cf |minusOperation|;
+-- ядро вызывает их само (проверка существования обязательна)
+r, o = run([[
+_MINUS PROGRAM hostapi35
+    cf |minus|;
+        write |[|; write tb|arg|^|1|^|2|; write |:|; write tb|arg|^|2|^|1|; write |]|;
+        return |ret|;
+    end;
+    cf |minusOperation|;
+        write |<|; write tb|arg|^|1|^|2|; write |:|; write tb|arg|^|2|^|1|; write |>|;
+        return tb|arg|^|2|^|1|;
+    end;
+    cf |minusType|;
+        write |{|; write tb|arg|^|1|^|2|; write |}|;
+        return |made|;
+    end;
+    mycmd |a|, |b|;
+    cv |r| = |1| _hostOp_ |2|;
+    write v|r|;
+    write |;|;
+    cv |x| = hostType|d|;
+    write v|x|;
+_END_]])
+check("хуки программы: minus/minusOperation/minusType (ядро вызывает)",
+  o == "[mycmd:a]<hostOp:1>1;{hostType}made")
+
+-- хуков нет — прежний закон: неизвестная команда молча, void в приёмник
+r, o = run([[
+_MINUS PROGRAM hostapi36
+    noCmd>v|z|;
+    write v|z|;
+_END_]])
+check("хуков нет: неизвестная команда -> void", o == " ")
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
