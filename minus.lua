@@ -27,7 +27,8 @@ minus.baseDir   = ""
 --   minus.onHost         = function(cmd, args, body) -> status, result
 --                          cmd = {блок, команда, ссылка_возврата}
 --   minus.minusType      = function(type, arg) -> map; type = {блок, имя_типа}
---   minus.minusOperation = function(one, op, two) -> значение
+--   minus.minusOperation = function(req) -> значение
+--                          req.operator = {блок, имя_операции}, req.args = {one, two}
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -39,7 +40,7 @@ function minus.setLibraryLoader(fn) libLoader = fn end
 
 -- колбэки хоста: поле модуля или глобальная функция (канон Build 2):
 -- function minus(cmd, args, body), function minusType(type, arg),
--- function minusOperation(one, op, two)
+-- function minusOperation(req); req.operator = {блок, имя}, req.args = {one, two}
 local function getHostCb()
   if type(minus.onHost) == "function" then return minus.onHost end
   local g = _G.minus
@@ -1150,7 +1151,10 @@ function callCustomOp(env, ctx, name, a, b)
   end
   local opfn = getMinusOpFn()
   if opfn then
-    local ok, r = pcall(opfn, a, name, b)
+    -- контракт хоста (вердикт владельца): operator = {блок, операция}, args = {one, two}
+    local qblk, qname = name:match("^(%w+)%.(%w+)$")
+    local blk = qblk or (ctx and ctx.declBlock) or ""
+    local ok, r = pcall(opfn, { operator = { blk, qname or name }, args = { a, b } })
     if ok and r ~= nil then
       if type(r) == "table" and r.t then return r end
       if type(r) == "number" then return VNum(r) end

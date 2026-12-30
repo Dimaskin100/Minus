@@ -17,10 +17,12 @@ local function run(src)
   return r, output()
 end
 
--- 1. minusOperation(one, op, two): приоритет ниже co, работает из хоста
-minus.minusOperation = function(one, op, two)
-  if op == "hostMax" then
-    return ((one.v or 0) >= (two.v or 0)) and one or two
+-- 1. minusOperation(req): req.operator = {блок, имя}, req.args = {one, two};
+--    приоритет ниже co, работает из хоста
+minus.minusOperation = function(req)
+  local blk, opname = req.operator[1], req.operator[2]
+  if opname == "hostMax" then
+    return (req.args[1].v >= req.args[2].v) and req.args[1] or req.args[2]
   end
   return nil
 end
@@ -296,8 +298,10 @@ _END_
 check("cty возвращает значение", o == "abab")
 
 -- 16. Глобальные колбэки хоста: function minusOperation / minusType
-_G.minusOperation = function(one, op, two)
-  if op == "gmax" then return ((one.v or 0) >= (two.v or 0)) and one.v or two.v end
+_G.minusOperation = function(req)
+  if req.operator[2] == "gmax" then
+    return (req.args[1].v >= req.args[2].v) and req.args[1].v or req.args[2].v
+  end
   return nil
 end
 r, o = run([[
@@ -1556,6 +1560,31 @@ r, o = run([[_MINUS PROGRAM blkop
 _END_]])
 check("операции в блоках: _блок.имя_ снаружи, голое имя внутри (лексич. сосед), снаружи — void",
   o == "15;3; ; ")
+
+-- контракт minusOperation: operator = {блок, имя}, args = {one, two}
+do
+  local seen = {}
+  minus.minusOperation = function(req)
+    seen[#seen+1] = (req.operator[1] or "?") .. "/" .. tostring(req.operator[2])
+    if req.operator[2] == "ping" then return "pong" end
+    return nil
+  end
+  local _, o = run([[_MINUS PROGRAM hostreq
+    block |net|;
+        co |local| ;
+            return |blk|;
+        end;
+    end;
+    cv |r| = |1| _net.local_ |2|;
+    write v|r|;
+    write |;|;
+    cv |s| = |1| _ping_ |2|;
+    write v|s|;
+_END_]])
+  check("minusOperation: req.operator = {блок, имя} (глобальная оп — блок \"\")",
+    o == "blk;pong" and seen[1] == "/ping")
+  minus.minusOperation = nil
+end
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
