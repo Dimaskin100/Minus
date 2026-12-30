@@ -1,10 +1,10 @@
 _MINUS PROGRAM types_ops
     createType |point|;
-        cv |px| = |arg1|;
-        cv |py| = |arg2|;
+        cv |px| = |arg|;
+        cv |py| = |0|;
         return |true|;
     end;
-    cv |p| = point |7|, |0|;
+    cv |p| = point |7|;
     write p.v|px|;
     write | |;
     write p.v|py|;

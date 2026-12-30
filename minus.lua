@@ -33,8 +33,10 @@ minus.baseDir   = ""
 --                          нет функции — nil, "hook 'имя' not found"
 --
 -- Хук неизвестных команд (вердикт владельца): программа объявляет cf |unknown|,
--- ядро вызывает unknown(имя_команды, args) после Lua-колбэка; проверка существования
+-- ядро вызывает unknown(имя, арг1, ...) после Lua-колбэка; проверка существования
 -- обязательна. Возврат хука — результат команды (void — прежний закон: молча).
+-- Типы: один аргумент (вердикт владельца) — лишние отбрасываются; двухслотовая
+-- форма имя|data|^|argument| удалена; блоки — тот же закон (блок.тип|арг|).
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -899,22 +901,6 @@ local function readWordTerm(env, ctx, word, toks, pos)
       args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np].s)
       np = np + 1
     end
-    -- двухслотовый вызов (вердикт владельца): имя|data|^|argument| и имя|data|^v|перем| —
-    -- литеральный слот data + динамический слот argument, как индексация таблиц
-    if toks[np] and toks[np].k == "op" and toks[np].s == "^" then
-      local nt, np2 = toks[np + 1], np + 1
-      if nt and nt.k == "val" then
-        local av = getVar(env, ctx, nt.s)
-        args[#args+1] = (av ~= nil) and av or parseLiteral(nt.s)
-        np2 = np + 2
-      elseif nt and nt.k == "word" and nt.s == "v" and toks[np + 2]
-             and toks[np + 2].k == "val" then
-        local av = getVar(env, ctx, toks[np + 2].s)
-        args[#args+1] = (av ~= nil) and av or parseLiteral(toks[np + 2].s)
-        np2 = np + 3
-      end
-      if np2 > np + 1 then np = np2 end -- неканоничный ^ не съедается: уйдёт в индексацию
-    end
     local inst = instantiateType(env, ctx, word, args)
     if inst then return inst, np end
   end
@@ -1248,6 +1234,7 @@ local function vFromLua(x, tn)
 end
 
 instantiateType = function(env, ctx, name, args)
+  if args and #args > 1 then args = { args[1] } end -- один аргумент (вердикт владельца)
   local def = env.types[name]
   if def then
     local map = {}
@@ -2083,14 +2070,14 @@ local function hostCallCmd(text, env, ctx, line)
   local cmd = { (ctx and ctx.declBlock) or nil, cname, target }
 
   -- хук неизвестных команд (вердикт владельца): программа объявляет cf |unknown|;
-  -- ядро вызывает unknown(имя, args): tb|arg|^|1| — имя команды, ^|2| — аргументы;
+  -- ядро вызывает unknown(...): tb|arg|^|1| — имя команды, ^|2|..^|N| — аргументы;
   -- проверка существования обязательна — нет функции, прежний закон (молча, void)
   local function runProgramHook()
     if not env.funcs["unknown"] then return false end
-    local hargs = {}
+    local hargs = { VText(cname) }
     for _, w in ipairs(args) do hargs[#hargs+1] = evalSingle(env, ctx, w) end
     local r = callFunction(env, { locals = {}, declBlock = ctx and ctx.declBlock },
-      "unknown", { VText(cname), VTab(hargs) })
+      "unknown", hargs)
     writeReceiver(env, ctx, target, (r and r.t ~= "void") and r or VOID)
     return true
   end
