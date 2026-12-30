@@ -1617,31 +1617,22 @@ _END_]])
   minus.onHost = nil
 end
 
--- хуки программы: cf |minus| / cf |minusType| / cf |minusOperation|;
--- ядро вызывает их само (проверка существования обязательна)
+-- хук неизвестных команд: cf |unknown| — ядро вызывает его сам;
+-- tb|arg|^|1| — имя команды, tb|arg|^|2| — аргументы
 r, o = run([[
 _MINUS PROGRAM hostapi35
-    cf |minus|;
-        write |[|; write tb|arg|^|1|^|2|; write |:|; write tb|arg|^|2|^|1|; write |]|;
-        return |ret|;
+    cf |unknown|;
+        write |Unknown command: |_+_tb|arg|^|1|;
+        write |[|; write tb|arg|^|2|^|1|; write |,|; write tb|arg|^|2|^|2|; write |]|;
+        return |handled|;
     end;
-    cf |minusOperation|;
-        write |<|; write tb|arg|^|1|^|2|; write |:|; write tb|arg|^|2|^|1|; write |>|;
-        return tb|arg|^|2|^|1|;
-    end;
-    cf |minusType|;
-        write |{|; write tb|arg|^|1|^|2|; write |}|;
-        return |made|;
-    end;
-    mycmd |a|, |b|;
-    cv |r| = |1| _hostOp_ |2|;
-    write v|r|;
+    mycmd |a|, |c|;
     write |;|;
-    cv |x| = hostType|d|;
-    write v|x|;
+    noCmd>r|res|;
+    write v|res|;
 _END_]])
-check("хуки программы: minus/minusOperation/minusType (ядро вызывает)",
-  o == "[mycmd:a]<hostOp:1>1;{hostType}made")
+check("хук unknown: неизвестные команды обрабатывает программа",
+  o == "Unknown command: mycmd[a,c];Unknown command: noCmd[ , ]handled")
 
 -- хуков нет — прежний закон: неизвестная команда молча, void в приёмник
 r, o = run([[
