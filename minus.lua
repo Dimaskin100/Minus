@@ -588,7 +588,10 @@ local function declareVar(env, ctx, name, value)
     if lname then
       local lblk = ctx and (ctx.inBlockDecl or ctx.declBlock)
       local B = lblk and getBlockData(env, lblk)
-      if B and B.vars[lname] == nil then B.vars[lname] = value end
+      if B and B.vars[lname] == nil then B.vars[lname] = value
+      elseif not B and ctx and (ctx.func or ctx.typ or ctx.op) then
+        ctx.locals[lname] = value -- локаль вызова cf/co/cty (вердикт владельца)
+      end
     end
     return
   end
@@ -838,6 +841,9 @@ local function readWordTerm(env, ctx, word, toks, pos)
       else
         if B.tabs[key] then return VTab(copyList(B.tabs[key])), np end
       end
+    elseif word == "l.v" and ctx and (ctx.func or ctx.typ or ctx.op) then
+      local lv = ctx.locals and ctx.locals[key]
+      if lv ~= nil then return lv, np end -- локаль вызова cf/co/cty
     end
     return VOID, np
   end
@@ -1336,6 +1342,19 @@ local function declareFunction(env, ctx, name, body, forceLocal, src)
   end
 end
 
+-- запись в l.-приёмник: внутри блока — поле блока, в теле вызова (cf/co/cty) —
+-- локаль вызова, иначе несуществующее (канон локальности)
+local function writeLocalReceiver(env, ctx, name, value)
+  local lblk = ctx and (ctx.inBlockDecl or ctx.declBlock)
+  if lblk then
+    local B = getBlockData(env, lblk)
+    if B then B.vars[name] = value; return end
+  end
+  if ctx and (ctx.func or ctx.typ or ctx.op) then
+    ctx.locals[name] = value
+  end
+end
+
 local function execCmd(text, env, ctx)
   -- обычная команда
   local head = (firstWord(text) or ""):match("^([^>]+)") or ""
@@ -1359,7 +1378,9 @@ local function execCmd(text, env, ctx)
       end
     end
     if name and fromL and not (ctx and (ctx.inBlockDecl or ctx.declBlock)) then
-      return -- l.cv вне блока — несуществующее: молча (канон локальности)
+      if not (ctx and (ctx.func or ctx.typ or ctx.op)) then
+        return -- l.cv вне блока и вне вызова — несуществующее: молча (канон)
+      end
     end
     if name then
       r = trim(r or "")
@@ -1647,13 +1668,19 @@ local function execCmd(text, env, ctx)
       declareFunction(env, ctx, name, cmds2, nil, srctext)
     end
   elseif head == "function.call" then
-    local ws = splitArgs(afterKeyword(text, "function.call"))
+    local target, rest = text:match("^function.call>(%S+)%s+(.+)$")
+    if not target then rest = afterKeyword(text, "function.call") end
+    local ws = splitArgs(rest)
     local name = pipeVal(ws[1])
     if not name and ws[1] then
       local vn = ws[1]:match("^v|(.*)|$")
       if vn then
         local fv = getVar(env, ctx, vn)
         name = fv and ((fv.t == "fl" and fv.v) or valToStr(fv)) or vn
+      else
+        -- имя-выражение: tb|arg|^|1|, литерал, ссылка
+        local fv = evalSingle(env, ctx, ws[1])
+        name = fv and ((fv.t == "fl" and fv.v) or (fv.t ~= "void" and valToStr(fv) or nil)) or nil
       end
     end
     if name then
@@ -1667,7 +1694,15 @@ local function execCmd(text, env, ctx)
           args[#args+1] = evalSingle(env, ctx, ws[i])
         end
       end
-      callFunction(env, ctx, name, args)
+      local res = callFunction(env, ctx, name, args)
+      if target then
+        local lname = target:match("^l%.v|(.*)|$")
+        if lname then
+          writeLocalReceiver(env, ctx, lname, res)
+        else
+          writeReceiver(env, ctx, target, res)
+        end
+      end
     end
   elseif head == "function.get" then
     -- исходный код функции по имени (как text); круговой ход function.get -> fft
@@ -1704,11 +1739,17 @@ local function execCmd(text, env, ctx)
       end
     end
   elseif head == "get" then
-    local target = text:match("^get>v|([^|]+)|")
+    local target = text:match("^get>(%S+)")
     if target then
       local line = ioReader and ioReader() or nil
-      if line == nil then setVar(env, ctx, target, VOID)
-      else setVar(env, ctx, target, VText(line)) end
+      local v = (line == nil) and VOID or VText(line)
+      local lname = target:match("^l%.v|(.*)|$")
+      if lname then
+        writeLocalReceiver(env, ctx, lname, v)
+      else
+        local vn = target:match("^v|(.*)|$")
+        if vn then setVar(env, ctx, vn, v) end
+      end
     end
   elseif head == "add" then
     local ws = splitArgs(afterKeyword(text, "add"))

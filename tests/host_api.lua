@@ -595,7 +595,7 @@ _MINUS PROGRAM hostapi32
     write blk.v|g|;
 _END_
 ]])
-check("l. вне блока -> void/молча, внутри блока — поле блока", o == " ; ;W; ")
+check("l. вне блока -> void/молча, в теле cf — локаль вызова, внутри блока — поле блока", o == " ;Q;W; ")
 
 -- 33. tb|arg|^|i| — аргументы в функциях и операциях
 minus.onHost = function(cmd) return false end
@@ -1408,6 +1408,41 @@ _END_
   check("len: размер текста в символах (UTF-8), переменная/пустой/приёмник-таблица",
     o == "5;6;3;0;2")
 end
+
+-- «мощь Minus» (вердикт владельца): cty-обёртка вызывает функцию по имени из arg,
+-- l.-локали вызова, function.call с приёмником и именем-выражением
+minus.setReader(function() return "hello" end)
+r, o = run([[_MINUS PROGRAM hostapi26
+    cty |func|;
+        l.cv |answer|;
+        function.call>l.v|answer| tb|arg|^|1|, tb|arg|^|2|;
+        return l.v|answer|;
+    end;
+    cf |function|;
+        l.cv |answer|;
+        write tb|arg|^|1|;
+        get>l.v|answer|;
+        return l.v|answer|;
+    end;
+    write func|function|^|text|;
+_END_]])
+check("мощь Minus: cty вызывает функцию из arg, l.-локали вызова, function.call>l.v|, имя-выражение",
+  o == "texthello")
+minus.setReader(nil)
+
+-- function.call с приёмником-переменной и таблицей
+r, o = run([[_MINUS PROGRAM hostapi26b
+    cf |add|;
+        return tb|arg|^|1| _+_ tb|arg|^|2|;
+    end;
+    function.call>v|r| |add|, |2|, |3|;
+    write v|r|;
+    write |;|;
+    function.call>tb|t| |add|, |4|, |5|;
+    write tb|t|^|1|;
+_END_
+]])
+check("function.call: приёмники >v| и >tb|, перезапись и append", o == "5;9")
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
