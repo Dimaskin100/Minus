@@ -289,7 +289,7 @@ minus.safeArgument(nil)
 r, o = run([[
 _MINUS PROGRAM hostapi15
     cty |double|;
-        return |arg| _+_ |arg|;
+        return |параметр| _+_ |параметр|;
     end;
     cv |s| = double |ab|;
     write v|s|;
@@ -1431,7 +1431,7 @@ minus.setReader(function() return "hello" end)
 r, o = run([[_MINUS PROGRAM hostapi26
     cty |func|;
         l.cv |answer|;
-        function.call>l.v|answer| tb|arg|^|1|, tb|arg|^|2|;
+        function.call>l.v|answer| v|параметр|, v|arg|;
         return l.v|answer|;
     end;
     cf |function|;

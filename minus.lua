@@ -37,8 +37,9 @@ minus.baseDir   = ""
 -- обязательна. Возврат хука — результат команды (void — прежний закон: молча).
 -- Типы: форма имя|arg1|^|arg2| (и ^v|перем|); цепочка из ^ не продолжается —
 -- максимум два слота, лишнее отбрасывается; блоки — тот же закон (блок.тип|...|).
--- Первый слот в теле cty — "параметр": прописан программистом, кодом не изменяется;
--- arg/arg1 — алиасы первого слота, arg2 — второй слот.
+-- Слоты в теле cty: "параметр" — первый (до ^, прописан программистом, кодом
+-- не изменяется), "arg" — второй/аргумент (после ^); arg1 — алиас параметра,
+-- arg2 — алиас аргумента.
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -1262,8 +1263,8 @@ instantiateType = function(env, ctx, name, args)
                    libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock,
                    vn = ctx and ctx.vn or nil }
     if args and #args > 0 then
-      nctx.locals["arg"] = args[1]
-      nctx.locals["параметр"] = args[1] -- первый слот: прописан программистом (вердикт владельца)
+      nctx.locals["arg"] = args[2] or VOID -- аргумент: второй слот, после ^ (вердикт владельца)
+      nctx.locals["параметр"] = args[1] -- параметр: первый слот, прописан программистом
       for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
       nctx.localTabs = { arg = {} }
       for i2, a in ipairs(args) do nctx.localTabs.arg[i2] = a end
