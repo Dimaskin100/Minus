@@ -48,7 +48,7 @@ dispatcher = minus.onHost
 minus.minusOperator = function(req)
   local blk, opname = req.operator[1], req.operator[2]
   if opname == "hostMax" then
-    return (req.args[1].v >= req.args[2].v) and req.args[1] or req.args[2]
+    return (req.args[1] >= req.args[2]) and req.args[1] or req.args[2]
   end
   return nil
 end
@@ -327,7 +327,7 @@ check("cty возвращает значение", o == "abab")
 -- 16. Глобальные колбэки хоста: function minusOperator / minusType
 _G.minusOperator = function(req)
   if req.operator[2] == "gmax" then
-    return (req.args[1].v >= req.args[2].v) and req.args[1].v or req.args[2].v
+    return (req.args[1] >= req.args[2]) and req.args[1] or req.args[2]
   end
   return nil
 end
@@ -1746,10 +1746,8 @@ check("getTypes: {{type, \"code\"}}",
 check("getOperations: {{operation, \"code\"}}",
       (find(ops2, "ox") or ""):find("arg1", 1, true) ~= nil)
 local blk = nil
-for _, b in ipairs(bs) do
-  local hasInner = false
-  for _, pair in ipairs(b) do if pair[1] == "inner" then hasInner = true end end
-  if hasInner then blk = b end
+for _, entry in ipairs(bs) do
+  if entry[1] == "blk" then blk = entry[2] end -- {имя, содержимое}
 end
 local bvars, btabs, bfs, btys = 0, 0, 0, 0
 if blk then
@@ -1760,7 +1758,7 @@ if blk then
     if pair[1] == "ity" and tostring(pair[2]):find("return |true|", 1, true) then btys = btys + 1 end
   end
 end
-check("getBlocks: блок — {{variable}, {table}, {function}, {type}}",
+check("getBlocks: {{имя, {{variable}, {table}, {function}, {type}}}}",
       bvars == 1 and btabs == 1 and bfs == 1 and btys == 1)
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))

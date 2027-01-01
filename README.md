@@ -35,7 +35,8 @@ minus.manual(true)                      -- режим контроля: кажд
 minus.minusType = function(tinfo, arg)  -- тип от хоста (ниже cty/createType);
   ... end                               -- tinfo = {блок|nil, имя_типа}, arg = {param, arg}
 minus.minusOperator = function(req)     -- операция от хоста (ниже co); вызов инфиксно _op_
-  ... end                               -- req.operator = {блок, имя_операции}, req.args = {one, two}
+  ... end                               -- req.operator = {блок, имя_операции},
+                                        -- req.args = {one, two} — значения хоста
 minus.safeArgument({...})               -- защита токенов от сборщика мусора: токены из
                                         -- списка вне пайпов приходят колбэку как minus|токен|
 minus.onHost = function(cmd, args, body)-- хук хоста (cmd[1] — блок или nil):
@@ -56,8 +57,8 @@ minus.link(ref)                         -- расшифровка ссылок (
 minus.getVariables()   -- {{variable, "data"}}
 minus.getTables()      -- {{table, {"data"}}}
 minus.getFunctions()   -- {{function, "code"}}
-minus.getBlocks()      -- список блоков, блок — список пар содержимого
-                       -- (variable, table, function, type)
+minus.getBlocks()      -- {{имя, {{variable, ...}, {table, ...},
+                       --          {function, ...}, {type, ...}}}}
 minus.getTypes()       -- {{type, "code"}} (глобальные)
 minus.getOperations()  -- {{operation, "code"}} (глобальные)
 minus.deleteVariables() ... minus.deleteOperations()  -- очистка, возвращает число
@@ -123,6 +124,7 @@ minus.deleteVariables() ... minus.deleteOperations()  -- очистка, воз�
 31. **Два слота у типа; ровно две переменные — `param` и `arg`** (вердикт владельца, ит. 36–39): форма `тип|param|^|arg|` (и `^v|перем|` для динамического второго слота); продолжать цепочку из `^` нельзя — максимум два слота, лишние отбрасываются. В теле cty **`param`** — первый слот (до `^`): он прописывается программистом при вызове и не изменяется кодом (запись молча игнорируется); **`arg`** — второй слот (после `^`). Таблицы `tb|arg|^|i|` и алиасов `arg1`/`arg2` в типах больше нет (ит. 39) — они остались только у функций и операций. Хосту `minusType` приходит `arg` = {param, arg}. Закон един для глобальных и блочных типов (`блок.тип|...|`).
 32. **Хуки: minus/minusType/minusOperator** (вердикт владельца, ит. 40): хуки объявляет хост, ядро только вызывает их. Один хук `minus(cmd, args, body)` — поле модуля `minus.onHost` или глобальная функция; `minusOperation` переименован в **`minusOperator`** (поле и глобальная форма). `write`, `get`, `add` — команды хосту: write получает готовые строки (void → пробел), get возвращает строку (nil/отказ — void), add возвращает код библиотеки; нет хука или отказ — молча (вывод теряется, get — void). Инъекции `setWriter`/`setReader`/`setLibraryLoader` и `getCode` удалены; лимит `inf` по умолчанию бесконечный — `setInfinityLimit(n)` включает ограничитель.
 33. **Интроспекция 6×2 — формат {имя, данные}** (вердикт владельца, ит. 41): `getVariables` → {{variable, «data»}}, `getTables` → {{table, {«data»}}}, `getFunctions` → {{function, «code»}}, `getBlocks` → список блоков, каждый блок — список пар содержимого ({variable}, {table}, {function}, {type}), `getTypes` → {{type, «code»}}, `getOperations` → {{operation, «code»}}. Имена отсортированы; данные — значения Lua, код — текст тела (для типов и операций собирается из команд тела); квалифицированные `блок.тип` входят в `getBlocks`, в `getTypes` — только глобальные.
+34. **Типы на границе хоста** (вердикт владельца, ит. 42): значения Minus при передаче хосту всегда превращаются в типы хоста — text = string, number = number, bool = bool, symbol = char (строка из одного символа), void = nil, таблица = список, экземпляр = словарь полей. Действует в интроспекции 6×2, `req.args` у `minusOperator` и слотах `arg` у `minusType` (возврат хука — значение Lua, как прежде). Аргументы `minus(cmd, args)` — сырые токены команды (механика `minus|токен|` не типизирована). Блок в `getBlocks` — пара `{имя, содержимое}` (вердикт: «имя нужно»).
 
 ## Ожидает вердикта владельца (реализовано, не считается принятым)
 

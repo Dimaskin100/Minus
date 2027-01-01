@@ -30,7 +30,8 @@ minus.baseDir   = ""
 -- (вывод теряется, get — void): ядро чистое от io.
 --   minusType(type, arg) -> map; type = {блок|nil, имя_типа}
 --   minusOperator(req) -> значение
---                          req.operator = {блок|nil, имя_операции}, req.args = {one, two}
+--                          req.operator = {блок|nil, имя_операции},
+--                          req.args = {one, two} — значения хоста (ит. 42)
 --   minus.call(имя, ...) -> значение хука; нет функции — nil, "hook 'имя' not found"
 --
 -- Хук неизвестных команд (вердикт владельца): программа объявляет cf |unknown|,
@@ -114,6 +115,24 @@ end
 -- литерал из пайпов: число / bool / void / одиночный символ (symbol) / text
 -- маркеры #_pipe_#/#_semi_# заменяются здесь (кроме minus.ignoreMarker);
 -- при замене склеиваются со словами: |A #_pipe_# B| -> A|B
+-- Minus-значение -> значение хоста (ит. 42): text = string, number = number,
+-- bool = bool, symbol = char (строка из одного символа), void = nil,
+-- таблица = список, экземпляр = словарь полей
+local function toHost(v)
+  if v == nil or v.t == "void" then return nil end
+  if v.t == "table" then
+    local out = {}
+    for i = 1, #v.v do out[i] = toHost(v.v[i]) end
+    return out
+  end
+  if v.t == "inst" then
+    local out = {}
+    for k, e in pairs(v.v) do out[k] = toHost(e) end
+    return out
+  end
+  return v.v
+end
+
 local function parseLiteral(s)
   local slit = s:match("^minus|(.*)|$")
   if slit then return VText(slit) end -- системный литерал safeArgument
@@ -1153,10 +1172,12 @@ function callCustomOp(env, ctx, name, a, b)
   end
   local opfn = getMinusOpFn()
   if opfn then
-    -- контракт хоста (вердикт владельца): operator = {блок, операция}, args = {one, two}
+    -- контракт хоста (вердикт владельца): operator = {блок, операция},
+    -- args = {one, two}; значения Minus при передаче хосту — типы хоста (ит. 42)
     local qblk, qname = name:match("^(.-)%.(.+)$")
     local blk = qblk or (ctx and ctx.declBlock) or nil
-    local ok, r = pcall(opfn, { operator = { blk, qname or name }, args = { a, b } })
+    local ok, r = pcall(opfn, { operator = { blk, qname or name },
+                                args = { toHost(a), toHost(b) } })
     if ok and r ~= nil then
       if type(r) == "table" and r.t then return r end
       if type(r) == "number" then return VNum(r) end
@@ -1271,8 +1292,11 @@ instantiateType = function(env, ctx, name, args)
   local tfn = getMinusTypeFn()
   if tfn then
     local blk, nm = name:match("^(.-)%.(.+)$")
+    local hargs = {}
+    for _, av in ipairs(args or {}) do hargs[#hargs+1] = toHost(av) end
+    -- слоты приходят хосту типами хоста (ит. 42)
     local ok, map = pcall(tfn,
-      { blk or (ctx and ctx.declBlock) or nil, nm or name }, args or {})
+      { blk or (ctx and ctx.declBlock) or nil, nm or name }, hargs)
     if ok and type(map) == "table" then
       local norm = {}
       for k, v in pairs(map) do norm[k] = vFromLua(v, name) end
@@ -2608,29 +2632,14 @@ function minus.link(ref)
   return ref.v -- text/number/bool/symbol — исходное значение Lua
 end
 
--- интроспекция 6x2: реестры и их очистка (значения — в хост-представлении)
-local function toHost(v)
-  if v == nil or v.t == "void" then return nil end
-  if v.t == "table" then
-    local out = {}
-    for i = 1, #v.v do out[i] = toHost(v.v[i]) end
-    return out
-  end
-  if v.t == "inst" then
-    local out = {}
-    for k, e in pairs(v.v) do out[k] = toHost(e) end
-    return out
-  end
-  return v.v
-end
-
 local function currentEnv()
   return I.env or newEnv("program", "PROGRAM")
 end
 
 -- Интроспекция 6x2 — формат владельца (ит. 41): список пар {имя, данные};
--- getBlocks — список блоков, блок — список пар содержимого (variable, table,
--- function, type). Имена отсортированы; данные — значения Lua, код — текст.
+-- getBlocks — список пар {имя_блока, содержимое}, содержимое — пары
+-- (variable, table, function, type). Имена отсортированы; данные —
+-- значения Lua (типы хоста, ит. 42), код — текст.
 local function sortedKeys(m)
   local ks = {}
   for k in pairs(m) do ks[#ks+1] = k end
@@ -2690,7 +2699,7 @@ function minus.getBlocks()
     for _, tk in ipairs(btys) do
       contents[#contents+1] = { tk:sub(#prefix + 1), bodySrc(env.types[tk].body) }
     end
-    out[#out+1] = contents
+    out[#out+1] = { name, contents } -- {имя_блока, содержимое} (ит. 42)
   end
   return out
 end
