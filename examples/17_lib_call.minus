@@ -1,0 +1,5 @@
+_MINUS PROGRAM lib_call
+    add |libfns| |false|;
+    libHello |void|;
+    peek |void|;
+_END_

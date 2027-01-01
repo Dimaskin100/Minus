@@ -1,0 +1,17 @@
+_MINUS PROGRAM flow
+    for |1| |5|;
+        write |it|;
+        skip;
+        write |never|;
+    end;
+    write |.|;
+    cv |n| = |0|;
+    inf;
+        set>v|n| = |n| _+_ |1|;
+        if |n| _>_ |3|;
+            stop;
+        end;
+    end;
+    write |n=|;
+    write |n|;
+_END_

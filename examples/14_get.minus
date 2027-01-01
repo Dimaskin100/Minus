@@ -1,0 +1,5 @@
+_MINUS PROGRAM echo
+    get>v|line|;
+    write |got:|;
+    write |line|;
+_END_
