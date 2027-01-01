@@ -20,17 +20,18 @@ minus.operations = {}   -- зарезервированные имена опе�
 minus.endCommands = {}  -- дополнительные команды хоста, завершающиеся end;
 minus.ignoreMarker = {} -- команды, в которых #_pipe_#/#_semi_# не заменяются
 minus._manual = false   -- режим контроля: каждая команда сначала проходит hook
-minus.infinityLimit = 100000
+minus.infinityLimit = nil -- лимит итераций inf; nil — бесконечно (вердикт владельца)
 minus.baseDir   = ""
--- Event-driven API (канон Build 2): ядро вызывает minus(cmd, args, body);
--- хост подключает колбэки:
---   minus.onHost         = function(cmd, args, body) -> status, result
---                          cmd = {блок|nil, команда, ссылка_возврата}
---   minus.minusType      = function(type, arg) -> map; type = {блок|nil, имя_типа}
---   minus.minusOperation = function(req) -> значение
+-- Event-driven API (вердикт владельца, ит. 40): хуки объявляет хост, ядро
+-- только вызывает их. Один колбэк minus(cmd, args, body) -> status, result,
+-- cmd = {блок|nil, команда, ссылка_возврата}; write/get/add — тоже команды
+-- хосту: write получает готовые строки (void -> пробел), get возвращает строку
+-- (nil — void), add возвращает код библиотеки. Нет хука или отказ — молча
+-- (вывод теряется, get — void): ядро чистое от io.
+--   minusType(type, arg) -> map; type = {блок|nil, имя_типа}
+--   minusOperator(req) -> значение
 --                          req.operator = {блок|nil, имя_операции}, req.args = {one, two}
---   minus.call           = function(имя, ...) -> значение хука;
---                          нет функции — nil, "hook 'имя' not found"
+--   minus.call(имя, ...) -> значение хука; нет функции — nil, "hook 'имя' not found"
 --
 -- Хук неизвестных команд (вердикт владельца): программа объявляет cf |unknown|,
 -- ядро вызывает unknown(имя, арг1, ...) после Lua-колбэка; проверка существования
@@ -40,18 +41,13 @@ minus.baseDir   = ""
 -- Слоты в теле cty: "param" — первый (до ^, прописан программистом, кодом
 -- не изменяется), "arg" — второй/аргумент (после ^); других имён и
 -- таблицы tb|arg|^|i| в типах нет (вердикт владельца).
-minus.onHost         = nil
-minus.minusType      = nil
-minus.minusOperation = nil
+minus.onHost        = nil
+minus.minusType     = nil
+minus.minusOperator = nil
 
--- инжектируемые хуком ввода-вывода и загрузки библиотек (для MinOs и тестов)
-local ioReader, libLoader = nil, nil
-function minus.setReader(fn) ioReader = fn end
-function minus.setLibraryLoader(fn) libLoader = fn end
-
--- колбэки хоста: поле модуля или глобальная функция (канон Build 2):
+-- колбэки хоста: поле модуля или глобальная функция:
 -- function minus(cmd, args, body), function minusType(type, arg),
--- function minusOperation(req); req.operator = {блок, имя}, req.args = {one, two}
+-- function minusOperator(req); req.operator = {блок, имя}, req.args = {one, two}
 local function getHostCb()
   if type(minus.onHost) == "function" then return minus.onHost end
   local g = _G.minus
@@ -66,8 +62,8 @@ local function getMinusTypeFn()
 end
 
 local function getMinusOpFn()
-  if type(minus.minusOperation) == "function" then return minus.minusOperation end
-  if type(_G.minusOperation) == "function" then return _G.minusOperation end
+  if type(minus.minusOperator) == "function" then return minus.minusOperator end
+  if type(_G.minusOperator) == "function" then return _G.minusOperator end
   return nil
 end
 
@@ -471,7 +467,6 @@ local function resetState()
   I.skipCount = 0
   I.signal = nil       -- {type="return"|"stop", value=...}
   I.stopValue = VOID
-  I.out = {}
   I.libCache = {}
   I.depth = 0
   I.namedSrc = {}
@@ -479,11 +474,6 @@ local function resetState()
 end
 
 -- вывод: хук писателя (тесты/встраивание) либо stdout + capture
-local function emit(s)
-  I.out[#I.out+1] = s
-  if _G._minusWriter then _G._minusWriter(s) end
-end
-
 -- ===========================================================================
 -- Переменные: чтение/запись, близнецы (control), блоки
 -- ===========================================================================
@@ -1758,16 +1748,27 @@ local function execCmd(text, env, ctx)
       local isCmd = first and first ~= "true" and first ~= "false" and first ~= "void"
         and (BUILTIN[first] or env.funcs[first] ~= nil) or false
       local parts = isCmd and { whole } or splitTransport(whole)
+      local outs = {}
       for _, part in ipairs(parts) do -- write |a|, |b|; — печатает оба; команда с запятой-аргументами — цельно
         local v = evalExprStr(env, ctx, part)
-        if v.t == "void" then emit(" ") -- write ?; выводит пробел
-        else emit(valToStr(v)) end
+        outs[#outs+1] = (v.t == "void") and " " or valToStr(v) -- write ?; — пробел
       end
+      -- вывод — команда хост-хуку: minus({блок, "write", nil}, строки);
+      -- нет хука или отказ — молча, вывод теряется (вердикт владельца)
+      local cb = getHostCb()
+      if cb then pcall(cb, { (ctx and ctx.declBlock) or nil, "write", nil }, outs) end
     end
   elseif head == "get" then
     local target = text:match("^get>(%S+)")
     if target then
-      local line = ioReader and ioReader() or nil
+      -- чтение — команда хост-хуку: minus({блок, "get", nil}, {}); результат —
+      -- строка; нет хука, отказ или nil — закон void (вердикт владельца)
+      local line = nil
+      local cb = getHostCb()
+      if cb then
+        local okc, status, result = pcall(cb, { (ctx and ctx.declBlock) or nil, "get", nil }, {})
+        if okc and status and result ~= nil then line = tostring(result) end
+      end
       local v = (line == nil) and VOID or VText(line)
       local lname = target:match("^l%.v|(.*)|$")
       if lname then
@@ -1984,7 +1985,7 @@ local function runFor(text, body, env, ctx)
     if I.signal then return end
     i = i + 1
     count = count + 1
-    if count > minus.infinityLimit then break end
+    if minus.infinityLimit and count > minus.infinityLimit then break end
   end
   I.skipCount = 0 -- незавершённый skip поглощается циклом
 end
@@ -2065,6 +2066,8 @@ end
 local function hostCallCmd(text, env, ctx, line)
   local cname, target = parseCmdRef(text)
   local gate = minus._manual or not BUILTIN[cname]
+  if cname == "write" or cname == "get" or cname == "add" then return false end
+  -- write/get/add всегда через ветки ядра ниже: хук вызывается один раз
   if not gate then return false end -- встроенная вне manual: исполняет ядро
 
   -- имя относится к ядру: пользовательская/локальная/блочная/библиотечная функция
@@ -2190,7 +2193,7 @@ function runCmds(cmds, env, ctx, declOnly)
         end
         if I.signal then return end
         count = count + 1
-        if count >= minus.infinityLimit then break end
+        if minus.infinityLimit and count >= minus.infinityLimit then break end
       end
       I.skipCount = 0 -- незавершённый skip поглощается циклом
       pos = npos
@@ -2256,10 +2259,9 @@ end
 function loadLibrary(env, ctx, name, isGlobal)
   local cacheKey = name .. (isGlobal and "#g" or "#i")
   if I.libCache[cacheKey] then return end -- повторный add идемпотентен
-  -- ядро не читает файлы: источник — из загруженного кода, libLoader хоста
-  -- или главный колбэк minus({nil, "add", nil}, {имя, режим}); нет — тихий отказ
+  -- ядро не читает файлы: источник — из загруженного кода или команда
+  -- хост-хуку minus({блок, "add", nil}, {имя, режим}); нет — тихий отказ
   local src = I.libSrc and I.libSrc[name] or nil
-  if not src and libLoader then src = libLoader(name) end
   if not src then
     local cb = getHostCb()
     if cb then
@@ -2515,7 +2517,9 @@ function minus.start(code)
   local stopValue
   if I.signal and I.signal.type == "stop" then
     stopValue = I.signal.value or VOID
-    emit(valToStr(stopValue))
+    -- stopProgram печатает значение — тоже команда хост-хуку; без хука — молча
+    local cb = getHostCb()
+    if cb then pcall(cb, { nil, "write", nil }, { valToStr(stopValue) }) end
   end
   I.signal = nil
   if I.stopCount > 0 then I.stopCount = 0 end
@@ -2711,10 +2715,6 @@ function minus.deleteOperations()
   return n
 end
 
-function minus.getCode()
-  return minus._stored
-end
-
 -- перехват вывода для тестов/встраивания
 -- minus.safeArgument: белый список токенов хоста вне пайпов;
 -- системный литерал minus|токен| разрешается через minus.link
@@ -2723,13 +2723,9 @@ function minus.safeArgument(list)
   for _, tok in ipairs(list or {}) do minus._safeArgs[tok] = true end
 end
 
-function minus.setWriter(fn)
-  _G._minusWriter = fn
-end
-
--- Файловое чтение и печать — дело программы-хоста (см. runner.lua):
--- код загружается в ядро через minus.set, окружение — через minus.setWriter /
--- minus.setReader / minus.onHost. Ядро работает только с кодом.
+-- Файловое чтение, печать и библиотеки — дело программы-хоста (см. runner.lua):
+-- код загружается в ядро через minus.set; write/get/add — команды хост-хуку
+-- minus(cmd, args). Ядро работает только с кодом, без io/os.
 
 -- minus как вызываемая таблица: minus(cmd, args, body) -> колбэк хоста
 return setmetatable(minus, { __call = function(self, cmd, args, body)

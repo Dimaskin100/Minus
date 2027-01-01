@@ -1,7 +1,7 @@
 -- Раннер Minus 5.0: программа-хост, исполняющая MNS-файлы.
 -- Ядро minus.lua работает только с кодом: файлы здесь читает хост и
--- загружает их в ядро через minus.set; окружение — через minus.setWriter,
--- minus.setReader и колбэк minus.onHost (библиотеки для add).
+-- загружает их в ядро через minus.set. Хуки объявляет хост — ядро только
+-- вызывает их (вердикт владельца, ит. 40): write/get/add — команды хосту.
 --
 --   lua runner.lua program.mns     # запуск из файла
 --   lua runner.lua -               # программа из stdin
@@ -28,13 +28,19 @@ end
 local baseDir = (path ~= "-" and path:match("(.-)[^/\\]+$")) or ""
 minus.baseDir = baseDir
 
-minus.setWriter(function(str) io.write(str) end)
-minus.setReader(function() return io.read("l") end)
-
--- add |имя|: программа сама читает файл библиотеки и загружает код в ядро
+-- хук хоста: write — печать, get — строка ввода, add — код библиотеки
 minus.onHost = function(cmd, args)
-  if cmd[2] == "add" and args and args[1] then
-    local name = args[1]
+  local c = cmd and cmd[2]
+  if c == "write" then
+    for _, s in ipairs(args or {}) do io.write(s) end
+    return true
+  end
+  if c == "get" then
+    return true, io.read("l")
+  end
+  if c == "add" then
+    local name = args and args[1]
+    if not name then return false end
     local function rf(p)
       local f = io.open(p, "r")
       if not f then return nil end
@@ -47,7 +53,7 @@ minus.onHost = function(cmd, args)
         or rf(baseDir .. name .. ".mlib") or rf(name .. ".mlib")
     if code then
       minus.set(code) -- код библиотеки загружается в ядро хостом
-      return true, code -- контракт колбэка: статус + код в result
+      return true, code -- контракт хука: статус + код в result
     end
   end
   return false

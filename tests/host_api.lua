@@ -1,4 +1,4 @@
--- Тест API хоста: резервирование, minusType/minusOperation, hook,
+-- Тест API хоста: резервирование, minusType/minusOperator, hook,
 -- manual, ignoreMarker, infinityLimit, minus.link, minus.set/start.
 local minus = dofile(arg[1] or "minus.lua")
 
@@ -9,7 +9,11 @@ local function check(name, cond)
 end
 
 local out = {}
-minus.setWriter(function(s) out[#out+1] = s end)
+local userHook, readerFn, loaderFn = nil, nil, nil
+
+local function hook(fn) userHook = fn end
+local function setReaderFn(fn) readerFn = fn end
+local function setLoaderFn(fn) loaderFn = fn end
 local function output() return table.concat(out) end
 local function run(src)
   out = {}
@@ -17,9 +21,31 @@ local function run(src)
   return r, output()
 end
 
--- 1. minusOperation(req): req.operator = {блок, имя}, req.args = {one, two};
+-- единый диспетчер: write/get/add — команды хосту (ит. 40), остальное — хук теста
+local dispatcher
+minus.onHost = function(cmd, args, body)
+  local c = cmd and cmd[2]
+  if c == "write" then
+    for _, s in ipairs(args or {}) do out[#out+1] = s end
+    return true
+  end
+  if c == "get" then
+    if readerFn then return true, readerFn() end
+    return true, nil
+  end
+  if c == "add" then
+    local src2 = loaderFn and loaderFn(args and args[1]) or nil
+    if src2 then return true, src2 end
+    return false
+  end
+  if userHook then return userHook(cmd, args, body) end
+  return false
+end
+dispatcher = minus.onHost
+
+-- 1. minusOperator(req): req.operator = {блок, имя}, req.args = {one, two};
 --    приоритет ниже co, работает из хоста
-minus.minusOperation = function(req)
+minus.minusOperator = function(req)
   local blk, opname = req.operator[1], req.operator[2]
   if opname == "hostMax" then
     return (req.args[1].v >= req.args[2].v) and req.args[1] or req.args[2]
@@ -32,9 +58,9 @@ _MINUS PROGRAM hostapi1
     write |m|;
 _END_
 ]])
-check("minusOperation", o == "9")
+check("minusOperator", o == "9")
 
--- co перекрывает minusOperation
+-- co перекрывает minusOperator
 r, o = run([[
 _MINUS PROGRAM hostapi2
     co |hostMax|;
@@ -44,8 +70,8 @@ _MINUS PROGRAM hostapi2
     write |m|;
 _END_
 ]])
-check("co выше minusOperation", o == "3")
-minus.minusOperation = nil
+check("co выше minusOperator", o == "3")
+minus.minusOperator = nil
 
 -- 2. minusType(type, arg): type = {блок, имя_типа}
 minus.minusType = function(tinfo, arg)
@@ -119,10 +145,10 @@ check("замена маркеров", o == "a|b")
 
 -- 6. minus.onHost: неизвестная команда уходит хосту (cmd = {блок, команда, цель})
 local hooked = nil
-minus.onHost = function(cmd, args, body)
+hook(function(cmd, args, body)
   if cmd[2] == "hostCmd" then hooked = cmd[2]; return true end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi7
     hostCmd |data|;
@@ -134,21 +160,22 @@ check("hook перехватил", hooked ~= nil and o == "done")
 -- 7. minus.manual: каждая команда проходит через колбэк
 minus.manual(true)
 local seen = {}
-minus.onHost = function(cmd) seen[#seen+1] = cmd[2]; return false end
+hook(function(cmd) seen[#seen+1] = cmd[2]; return false end)
 r, o = run([[
 _MINUS PROGRAM hostapi8
+    hostTick;
     write |x|;
 _END_
 ]])
 minus.manual(false)
-minus.onHost = nil
+hook(nil)
 check("manual: команды видны хосту", o == "x" and #seen >= 1)
 
 -- 7b. result записывается по ссылке возврата
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostGet" then return true, "hostval" end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi7b
     hostGet>v|r|;
@@ -156,7 +183,7 @@ _MINUS PROGRAM hostapi7b
 _END_
 ]])
 check("host result по ссылке", o == "hostval")
-minus.onHost = nil
+hook(nil)
 
 -- 7c. неизвестная команда: приёмник получает void
 r, o = run([[
@@ -169,12 +196,12 @@ check("неизвестная команда -> void", o == " ")
 
 -- 7d. команда хоста с телом (minus.endCommands): результат по ссылке
 minus.endCommands.hostBlock = true
-minus.onHost = function(cmd, args, body)
+hook(function(cmd, args, body)
   if cmd[2] == "hostBlock" then
     return true, "hostblock-ok"
   end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi7d
     hostBlock>v|r|;
@@ -184,7 +211,7 @@ _MINUS PROGRAM hostapi7d
 _END_
 ]])
 check("endCommands: тело хосту", o == "hostblock-ok")
-minus.onHost = nil
+hook(nil)
 minus.endCommands.hostBlock = nil
 
 -- 8. minus.setInfinityLimit ограничивает inf
@@ -233,8 +260,8 @@ _END_
 ]])
 check("stopValue хосту", r == "code9")
 
--- 12. minus.setReader: ввод инжектируется хостом
-minus.setReader(function() return "injected-line" end)
+-- 12. get: чтение — команда хост-хуку (ит. 40)
+setReaderFn(function() return "injected-line" end)
 r, o = run([[
 _MINUS PROGRAM hostapi12
     get>v|line|;
@@ -242,10 +269,10 @@ _MINUS PROGRAM hostapi12
 _END_
 ]])
 check("setReader", o == "injected-line")
-minus.setReader(nil)
+setReaderFn(nil)
 
--- 13. minus.setLibraryLoader: библиотеки грузятся из памяти хоста
-minus.setLibraryLoader(function(name)
+-- 13. add: библиотеки грузятся из памяти хоста (команда хост-хуку)
+setLoaderFn(function(name)
   if name == "memlib" then
     return [[_MINUS LIBRARY memlib
     cv |memVar| = |from-memory|;
@@ -265,15 +292,15 @@ _MINUS PROGRAM hostapi13
 _END_
 ]])
 check("setLibraryLoader (вызов + глобальное слияние)", o == "memFnfrom-memory")
-minus.setLibraryLoader(nil)
+setLoaderFn(nil)
 
 -- 14. minus.safeArgument: токен белого списка приходит как minus|токен|
 minus.safeArgument({ "=" })
 local gotArgs
-minus.onHost = function(cmd, args)
+hook(function(cmd, args)
   if cmd[2] == "hostEq" then gotArgs = args; return true end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi14
     hostEq |a|, =;
@@ -282,7 +309,7 @@ _END_
 check("safeArgument (токен защищён)", gotArgs and gotArgs[2] == "minus|=|")
 check("safeArgument (расшифровка link)",
   gotArgs and tostring(minus.link(gotArgs[2])) == "=")
-minus.onHost = nil
+hook(nil)
 minus.safeArgument(nil)
 
 -- 15. cty возвращает произвольное значение (а return |true|; — маркер полей)
@@ -297,8 +324,8 @@ _END_
 ]])
 check("cty возвращает значение", o == "abab")
 
--- 16. Глобальные колбэки хоста: function minusOperation / minusType
-_G.minusOperation = function(req)
+-- 16. Глобальные колбэки хоста: function minusOperator / minusType
+_G.minusOperator = function(req)
   if req.operator[2] == "gmax" then
     return (req.args[1].v >= req.args[2].v) and req.args[1].v or req.args[2].v
   end
@@ -310,8 +337,8 @@ _MINUS PROGRAM hostapi16
     write v|m|;
 _END_
 ]])
-check("глобальная minusOperation", o == "9")
-_G.minusOperation = nil
+check("глобальная minusOperator", o == "9")
+_G.minusOperator = nil
 
 _G.minusType = function(tinfo, arg)
   if tinfo[2] == "gpoint" then return { gx = arg[1] or 0 } end
@@ -340,31 +367,32 @@ minus.start("mprog")
 check("minus.set: несколько модулей", output() == "libv")
 minus._sources = nil
 
--- 18. add: библиотека запрашивается у главного колбэка minus
+-- 18. add: библиотека запрашивается у главного хука minus (глобальная форма,
+-- модульное поле снято); результат — stopProgram из minus.start
+minus.onHost = nil
 _G.minus = function(cmd, args)
   if cmd[2] == "add" and args[1] == "hostlib" then
     return true, [[_MINUS LIBRARY hostlib
     cf |hfn|;
-        write |from-host|;
+        stopProgram |from-host|;
     end;
 _END_]]
   end
   return false
 end
-r, o = run([[
-_MINUS PROGRAM hostapi18
+r = minus.start([[_MINUS PROGRAM hostapi18
     add |hostlib|, |false|;
     hfn |void|;
-_END_
-]])
-check("add через колбэк хоста", o == "from-host")
+_END_]])
+check("add через колбэк хоста", r == "from-host")
 _G.minus = nil
+minus.onHost = dispatcher
 
 -- 19. Приёмник >tb|...|: результат хоста дописывается в таблицу
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostRow" then return true, "row1" end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi19
     hostRow>tb|rows|;
@@ -372,7 +400,7 @@ _MINUS PROGRAM hostapi19
 _END_
 ]])
 check("приёмник >tb|", o == "row1")
-minus.onHost = nil
+hook(nil)
 
 -- 21. Транспорт (вердикт владельца): заголовок minusTable + завершающий ;
 r, o = run([[
@@ -447,7 +475,7 @@ _END_
 ]])
 check("tb|: индекс / индекс из переменной / длина",
   o == "3;2;3;minusTable number|1|, number|2|, number|3|;")
-minus.onHost = function(cmd) if cmd[2] == "hostRow" then return true, "r1" end return false end
+hook(function(cmd) if cmd[2] == "hostRow" then return true, "r1" end return false end)
 r, o = run([[
 _MINUS PROGRAM hostapi24b
     hostRow>tb|rows|;
@@ -455,7 +483,7 @@ _MINUS PROGRAM hostapi24b
 _END_
 ]])
 check("tb| приёмник хоста", o == "r1")
-minus.onHost = nil
+hook(nil)
 
 -- 25. table.delete / table.del — одна команда, удаление со сдвигом (вердикт владельца)
 r, o = run([[
@@ -602,7 +630,7 @@ _END_
 check("l. вне блока -> void/молча, в теле cf — локаль вызова, внутри блока — поле блока", o == " ;Q;W; ")
 
 -- 33. tb|arg|^|i| — аргументы в функциях и операциях
-minus.onHost = function(cmd) return false end
+hook(function(cmd) return false end)
 r, o = run([[
 _MINUS PROGRAM hostapi33
     cf |second|;
@@ -618,13 +646,13 @@ _MINUS PROGRAM hostapi33
 _END_
 ]])
 check("tb|arg|^|i| в cf и co", o == "c;7")
-minus.onHost = nil
+hook(nil)
 
 -- 34. Автопарсер (вердикт владельца): >tb| без индекса + маркер minusTable...;
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostPack" then return true, "minusTable number|1|, number|2|;" end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi34
     hostPack>tb|p|;
@@ -636,10 +664,10 @@ _END_
 check("автопарсер: маркер + ; разбирается", o == "2;2")
 
 -- без ; — остаётся text
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostPack" then return true, "minusTable number|1|, number|2|" end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi34b
     hostPack>tb|p|;
@@ -651,10 +679,10 @@ _END_
 check("автопарсер: без ; — text", o == "minusTable number|1|, number|2|;1")
 
 -- приёмник >v| не разбирается
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostPack" then return true, "minusTable number|1|, number|2|;" end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi34c
     hostPack>v|z|;
@@ -671,7 +699,7 @@ _MINUS PROGRAM hostapi34d
 _END_
 ]])
 check("автопарсер: с индексом не разбирается", o == "minusTable number|1|, number|2|;")
-minus.onHost = nil
+hook(nil)
 
 -- 35. textToTable: те же условия — без маркера или без ; таблица пуста
 r, o = run([[
@@ -685,10 +713,10 @@ _END_
 check("textToTable без ; — пусто", o == "0")
 
 -- 36. Roundtrip: tableToText -> приёмник-таблица через автопарсер
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "echo" then return true, minus.link("s") end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi36
     ct |t| = |1|, |2|;
@@ -701,14 +729,14 @@ _MINUS PROGRAM hostapi36
 _END_
 ]])
 check("roundtrip tableToText -> автопарсер / textToTable", o == "2;1")
-minus.onHost = nil
+hook(nil)
 
 -- 37. Авторазрешение ссылки (вердикт владельца): tl|исток| в приёмник-таблицу
 -- без индекса — элементы источника дописываются, без текстового roundtrip
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostTab" then return true, { t = "tl", v = "src" } end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi37
     ct |src| = |1|, |2|;
@@ -721,10 +749,10 @@ _END_
 check("авторазрешение ссылки в приёмник-таблицу", o == "2;2")
 
 -- блок: имя источника с квалификатором блок.имя
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostTab" then return true, { t = "tl", v = "blk.inner" } end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi37b
     block |blk|;
@@ -750,10 +778,10 @@ _END_
 check("авторазрешение: нет источника -> void", o == "1; ")
 
 -- приёмник с индексом не разрешается (значение пишется как есть)
-minus.onHost = function(cmd)
+hook(function(cmd)
   if cmd[2] == "hostTab" then return true, { t = "tl", v = "src" } end
   return false
-end
+end)
 r, o = run([[
 _MINUS PROGRAM hostapi37d
     ct |src| = |1|;
@@ -762,7 +790,7 @@ _MINUS PROGRAM hostapi37d
 _END_
 ]])
 check("авторазрешение: с индексом не разбирается", o == "tl|src|")
-minus.onHost = nil
+hook(nil)
 
 -- 38. minus.link строковой формы: tl|имя| и tl|блок.имя| — копия только для чтения
 r = run([[
@@ -931,7 +959,7 @@ check("textToTable: имя хост-таблицы не затеняется",
 minus.tables = {}
 
 -- function.get отдаёт код функций изолированной библиотеки
-minus.setLibraryLoader(function(name)
+setLoaderFn(function(name)
   if name == "isolib" then
     return [[_MINUS LIBRARY isolib
     cf |isofn|;
@@ -948,7 +976,7 @@ _MINUS PROGRAM hostapi39j
     write v|code|;
 _END_
 ]])
-minus.setLibraryLoader(nil)
+setLoaderFn(nil)
 check("function.get: код функции изолированной библиотеки", (o or ""):find("return") ~= nil)
 
 -- void в склейке = пробел (вердикт владельца): void _+_ t|abc| = " abc"
@@ -989,7 +1017,7 @@ _END_
 check("типизированные литералы t| n| b| s|", o == "5abctrue<x> void")
 
 -- изоляция библиотек (канон 2.9): функции видны, данные — нет
-minus.setLibraryLoader(function(name)
+setLoaderFn(function(name)
   if name == "iso3" then
     return [[_MINUS LIBRARY iso3
     cv |counter| = |0|;
@@ -1018,12 +1046,12 @@ _MINUS PROGRAM hostapi39m
     write |]|;
 _END_
 ]])
-minus.setLibraryLoader(nil)
+setLoaderFn(nil)
 check("изоляция: функции видны, данные скрыты, состояние живёт, add идемпотентен",
       o == "12[ ]3[0]")
 
 -- изоляция: операции/типы/блоки изолированной библиотеки не видны до глобального add
-minus.setLibraryLoader(function(name)
+setLoaderFn(function(name)
   if name == "iso4" then
     return [[_MINUS LIBRARY iso4
     ct |priv| = |1|;
@@ -1070,7 +1098,7 @@ _MINUS PROGRAM hostapi39n
     write |]|;
 _END_
 ]])
-minus.setLibraryLoader(nil)
+setLoaderFn(nil)
 check("изоляция: co/cty/block скрыты до глобального add", o == "[ ][ptype][ ] [7][1][9]")
 
 -- 20. Лимит глубины рекурсии для co (раньше считался только в cf)
@@ -1427,7 +1455,7 @@ end
 
 -- «мощь Minus» (вердикт владельца): cty-обёртка вызывает функцию по имени из arg,
 -- l.-локали вызова, function.call с приёмником и именем-выражением
-minus.setReader(function() return "hello" end)
+setReaderFn(function() return "hello" end)
 r, o = run([[_MINUS PROGRAM hostapi26
     cty |func|;
         l.cv |answer|;
@@ -1444,7 +1472,7 @@ r, o = run([[_MINUS PROGRAM hostapi26
 _END_]])
 check("мощь Minus: cty вызывает функцию из arg, l.-локали вызова, function.call>l.v|, имя-выражение",
   o == "texthello")
-minus.setReader(nil)
+setReaderFn(nil)
 
 -- function.call с приёмником-переменной и таблицей
 r, o = run([[_MINUS PROGRAM hostapi26b
@@ -1573,10 +1601,10 @@ _END_]])
 check("операции в блоках: _блок.имя_ снаружи, голое имя внутри (лексич. сосед), снаружи — void",
   o == "15;3; ; ")
 
--- контракт minusOperation: operator = {блок, имя}, args = {one, two}
+-- контракт minusOperator: operator = {блок, имя}, args = {one, two}
 do
   local seen = {}
-  minus.minusOperation = function(req)
+  minus.minusOperator = function(req)
     seen[#seen+1] = tostring(req.operator[1]) .. "/" .. tostring(req.operator[2])
     if req.operator[2] == "ping" then return "pong" end
     return nil
@@ -1593,15 +1621,15 @@ do
     cv |s| = |1| _ping_ |2|;
     write v|s|;
 _END_]])
-  check("minusOperation: req.operator = {блок, имя} (глобальная оп — блок nil)",
+  check("minusOperator: req.operator = {блок, имя} (глобальная оп — блок nil)",
     o == "blk;pong" and seen[1] == "nil/ping")
-  minus.minusOperation = nil
+  minus.minusOperator = nil
 end
 
 -- minus.call: хост вызывает функции программы (хуки); проверка существования обязательна
 do
   local v1, e1, v2, v3, e3
-  minus.onHost = function(cmd)
+  hook(function(cmd)
     if cmd[2] == "hostCall" then
       v1, e1 = minus.call("хук", "x")
       v2 = minus.call("блок.внутр")
@@ -1609,7 +1637,7 @@ do
       return true
     end
     return false
-  end
+  end)
   r, o = run([[
 _MINUS PROGRAM hostapi34
     block |блок|;
@@ -1626,7 +1654,7 @@ _END_]])
   check("minus.call: хуки программы из хоста (кириллица в блок.имя)",
     v1 == "x!" and e1 == nil and v2 == "inside"
     and v3 == nil and e3 == "hook 'нетТакой' not found" and o == "inside")
-  minus.onHost = nil
+  hook(nil)
 end
 
 -- хук неизвестных команд: cf |unknown| — ядро вызывает его сам;
