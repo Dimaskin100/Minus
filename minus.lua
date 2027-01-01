@@ -2647,8 +2647,14 @@ local function sortedKeys(m)
   return ks
 end
 
-function minus.getVariables()
+-- Формат аргумента (ит. 43): есть string-имя — одна сущность (пара {имя,
+-- данные}), не string или не найдено — nil; без аргумента — все сущности типа.
+function minus.getVariables(name)
   local env = currentEnv()
+  if name ~= nil then
+    if type(name) ~= "string" or env.vars[name] == nil then return nil end
+    return { name, toHost(env.vars[name]) }
+  end
   local out = {}
   for _, k in ipairs(sortedKeys(env.vars)) do
     out[#out+1] = { k, toHost(env.vars[k]) }
@@ -2656,8 +2662,12 @@ function minus.getVariables()
   return out
 end
 
-function minus.getTables()
+function minus.getTables(name)
   local env = currentEnv()
+  if name ~= nil then
+    if type(name) ~= "string" or env.tabs[name] == nil then return nil end
+    return { name, toHost(VTab(copyList(env.tabs[name]))) }
+  end
   local out = {}
   for _, k in ipairs(sortedKeys(env.tabs)) do
     out[#out+1] = { k, toHost(VTab(copyList(env.tabs[k]))) }
@@ -2665,8 +2675,12 @@ function minus.getTables()
   return out
 end
 
-function minus.getFunctions()
+function minus.getFunctions(name)
   local env = currentEnv()
+  if name ~= nil then
+    if type(name) ~= "string" or env.funcs[name] == nil then return nil end
+    return { name, env.funcs[name].src or "" }
+  end
   local out = {}
   for _, k in ipairs(sortedKeys(env.funcs)) do
     out[#out+1] = { k, env.funcs[k].src or "" }
@@ -2674,38 +2688,50 @@ function minus.getFunctions()
   return out
 end
 
-function minus.getBlocks()
+local function blockContents(env, name)
+  local B = env.blocks[name]
+  local contents = {}
+  for _, vk in ipairs(sortedKeys(B.vars)) do
+    contents[#contents+1] = { vk, toHost(B.vars[vk]) }
+  end
+  for _, tk in ipairs(sortedKeys(B.tabs)) do
+    contents[#contents+1] = { tk, toHost(VTab(copyList(B.tabs[tk]))) }
+  end
+  for _, fk in ipairs(sortedKeys(B.funcs)) do
+    contents[#contents+1] = { fk, B.funcs[fk].src or "" }
+  end
+  -- типы блока живут в env.types под квалификатором блок.имя (ит. 26)
+  local prefix = name .. "."
+  local btys = {}
+  for tk, td in pairs(env.types) do
+    if tk:sub(1, #prefix) == prefix then btys[#btys+1] = tk end
+  end
+  table.sort(btys)
+  for _, tk in ipairs(btys) do
+    contents[#contents+1] = { tk:sub(#prefix + 1), bodySrc(env.types[tk].body) }
+  end
+  return contents
+end
+
+function minus.getBlocks(name)
   local env = currentEnv()
+  if name ~= nil then
+    if type(name) ~= "string" or env.blocks[name] == nil then return nil end
+    return { name, blockContents(env, name) } -- {имя_блока, содержимое}
+  end
   local out = {}
-  for _, name in ipairs(sortedKeys(env.blocks)) do
-    local B = env.blocks[name]
-    local contents = {}
-    for _, vk in ipairs(sortedKeys(B.vars)) do
-      contents[#contents+1] = { vk, toHost(B.vars[vk]) }
-    end
-    for _, tk in ipairs(sortedKeys(B.tabs)) do
-      contents[#contents+1] = { tk, toHost(VTab(copyList(B.tabs[tk]))) }
-    end
-    for _, fk in ipairs(sortedKeys(B.funcs)) do
-      contents[#contents+1] = { fk, B.funcs[fk].src or "" }
-    end
-    -- типы блока живут в env.types под квалификатором блок.имя (ит. 26)
-    local prefix = name .. "."
-    local btys = {}
-    for tk, td in pairs(env.types) do
-      if tk:sub(1, #prefix) == prefix then btys[#btys+1] = tk end
-    end
-    table.sort(btys)
-    for _, tk in ipairs(btys) do
-      contents[#contents+1] = { tk:sub(#prefix + 1), bodySrc(env.types[tk].body) }
-    end
-    out[#out+1] = { name, contents } -- {имя_блока, содержимое} (ит. 42)
+  for _, bname in ipairs(sortedKeys(env.blocks)) do
+    out[#out+1] = { bname, blockContents(env, bname) }
   end
   return out
 end
 
-function minus.getTypes()
+function minus.getTypes(name)
   local env = currentEnv()
+  if name ~= nil then
+    if type(name) ~= "string" or env.types[name] == nil then return nil end
+    return { name, bodySrc(env.types[name].body) }
+  end
   local out = {}
   for _, k in ipairs(sortedKeys(env.types)) do
     if not k:find(".", 1, true) then -- квалифицированные блок.тип — в getBlocks
@@ -2715,8 +2741,12 @@ function minus.getTypes()
   return out
 end
 
-function minus.getOperations()
+function minus.getOperations(name)
   local env = currentEnv()
+  if name ~= nil then
+    if type(name) ~= "string" or env.ops[name] == nil then return nil end
+    return { name, bodySrc(env.ops[name]) }
+  end
   local out = {}
   for _, k in ipairs(sortedKeys(env.ops)) do
     if not k:find(".", 1, true) then

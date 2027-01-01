@@ -1761,5 +1761,27 @@ end
 check("getBlocks: {{имя, {{variable}, {table}, {function}, {type}}}}",
       bvars == 1 and btabs == 1 and bfs == 1 and btys == 1)
 
+-- 42. get*(имя): одна сущность по имени; не string или не найдено — nil (ит. 43)
+local oneV = minus.getVariables("vx")
+check("getVariables(\"vx\") — пара {имя, значение}", oneV ~= nil and oneV[1] == "vx" and oneV[2] == 7)
+check("getVariables: не string / не найдено — nil",
+      minus.getVariables(42) == nil and minus.getVariables("нет") == nil)
+local oneT = minus.getTables("tx")
+check("getTables(\"tx\") — пара с элементами", oneT ~= nil and oneT[1] == "tx" and oneT[2][1] == "d1")
+local oneF = minus.getFunctions("fx")
+check("getFunctions(\"fx\") — код", oneF ~= nil and oneF[1] == "fx"
+      and (oneF[2] or ""):find("code-fx", 1, true) ~= nil)
+local oneTy = minus.getTypes("tyx")
+check("getTypes(\"tyx\") — код", oneTy ~= nil and oneTy[1] == "tyx"
+      and (oneTy[2] or ""):find("cv |f| = |1", 1, true) ~= nil)
+local oneO = minus.getOperations("ox")
+check("getOperations(\"ox\") — код", oneO ~= nil and oneO[1] == "ox"
+      and (oneO[2] or ""):find("arg1", 1, true) ~= nil)
+local oneB = minus.getBlocks("blk")
+check("getBlocks(\"blk\") — {имя, содержимое}", oneB ~= nil and oneB[1] == "blk"
+      and type(oneB[2]) == "table" and #oneB[2] == 4)
+check("getBlocks: не string / не найдено — nil",
+      minus.getBlocks({}) == nil and minus.getBlocks("zzz") == nil)
+
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)
