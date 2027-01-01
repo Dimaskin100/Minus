@@ -954,8 +954,12 @@ _MINUS PROGRAM hostapi39i
 _END_
 ]])
 local tabsAfter = minus.getTables()
-check("textToTable: имя хост-таблицы не затеняется",
-      tabsAfter["reserved"] == nil and tabsAfter["free"] ~= nil)
+local hasReserved, hasFree = false, false
+for _, pair in ipairs(tabsAfter) do
+  if pair[1] == "reserved" then hasReserved = true end
+  if pair[1] == "free" then hasFree = true end
+end
+check("textToTable: имя хост-таблицы не затеняется", not hasReserved and hasFree)
 minus.tables = {}
 
 -- function.get отдаёт код функций изолированной библиотеки
@@ -1696,6 +1700,68 @@ _MINUS PROGRAM hostapi37
     write p.v|y|;
 _END_]])
 check("param типа: первый слот, кодом не изменяется", o == "79")
+
+-- 41. Интроспекция 6x2 — формат владельца: список пар {имя, данные}
+r, o = run([[
+_MINUS PROGRAM hostapi41
+    block |blk|;
+        cv |inner| = |v1|;
+        ct |itab| = |a|, |b|;
+        cf |ifn|;
+            return |code-ifn|;
+        end;
+        cty |ity|;
+            return |true|;
+        end;
+    end;
+    cv |vx| = |7|;
+    ct |tx| = |d1|;
+    cf |fx|;
+        return |code-fx|;
+    end;
+    cty |tyx|;
+        cv |f| = |1|;
+        return |true|;
+    end;
+    co |ox|;
+        return |arg1| _+_ |arg2|;
+    end;
+_END_
+]])
+local vs, ts, fs, bs, tys, ops2 =
+  minus.getVariables(), minus.getTables(), minus.getFunctions(),
+  minus.getBlocks(), minus.getTypes(), minus.getOperations()
+local function find(list, name)
+  for _, pair in ipairs(list) do if pair[1] == name then return pair[2] end end
+  return nil
+end
+check("getVariables: {{variable, \"data\"}}",
+      find(vs, "vx") == 7)
+check("getTables: {{table, {\"data\"}}}",
+      find(ts, "tx") ~= nil and find(ts, "tx")[1] == "d1")
+check("getFunctions: {{function, \"code\"}}",
+      (find(fs, "fx") or ""):find("code-fx", 1, true) ~= nil)
+check("getTypes: {{type, \"code\"}}",
+      (find(tys, "tyx") or ""):find("cv |f| = |1", 1, true) ~= nil)
+check("getOperations: {{operation, \"code\"}}",
+      (find(ops2, "ox") or ""):find("arg1", 1, true) ~= nil)
+local blk = nil
+for _, b in ipairs(bs) do
+  local hasInner = false
+  for _, pair in ipairs(b) do if pair[1] == "inner" then hasInner = true end end
+  if hasInner then blk = b end
+end
+local bvars, btabs, bfs, btys = 0, 0, 0, 0
+if blk then
+  for _, pair in ipairs(blk) do
+    if pair[1] == "inner" and pair[2] == "v1" then bvars = bvars + 1 end
+    if pair[1] == "itab" and pair[2][1] == "a" then btabs = btabs + 1 end
+    if pair[1] == "ifn" and tostring(pair[2]):find("code-ifn", 1, true) then bfs = bfs + 1 end
+    if pair[1] == "ity" and tostring(pair[2]):find("return |true|", 1, true) then btys = btys + 1 end
+  end
+end
+check("getBlocks: блок — {{variable}, {table}, {function}, {type}}",
+      bvars == 1 and btabs == 1 and bfs == 1 and btys == 1)
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

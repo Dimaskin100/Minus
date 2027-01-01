@@ -2628,48 +2628,92 @@ local function currentEnv()
   return I.env or newEnv("program", "PROGRAM")
 end
 
+-- Интроспекция 6x2 — формат владельца (ит. 41): список пар {имя, данные};
+-- getBlocks — список блоков, блок — список пар содержимого (variable, table,
+-- function, type). Имена отсортированы; данные — значения Lua, код — текст.
+local function sortedKeys(m)
+  local ks = {}
+  for k in pairs(m) do ks[#ks+1] = k end
+  table.sort(ks)
+  return ks
+end
+
 function minus.getVariables()
+  local env = currentEnv()
   local out = {}
-  for k, v in pairs(currentEnv().vars) do out[k] = toHost(v) end
+  for _, k in ipairs(sortedKeys(env.vars)) do
+    out[#out+1] = { k, toHost(env.vars[k]) }
+  end
   return out
 end
 
 function minus.getTables()
+  local env = currentEnv()
   local out = {}
-  for k, list in pairs(currentEnv().tabs) do
-    out[k] = toHost(VTab(copyList(list)))
+  for _, k in ipairs(sortedKeys(env.tabs)) do
+    out[#out+1] = { k, toHost(VTab(copyList(env.tabs[k]))) }
   end
   return out
 end
 
 function minus.getFunctions()
+  local env = currentEnv()
   local out = {}
-  for k, f in pairs(currentEnv().funcs) do
-    out[k] = { declBlock = f.declBlock, lib = f.lib }
+  for _, k in ipairs(sortedKeys(env.funcs)) do
+    out[#out+1] = { k, env.funcs[k].src or "" }
   end
   return out
 end
 
 function minus.getBlocks()
+  local env = currentEnv()
   local out = {}
-  for k, B in pairs(currentEnv().blocks) do
-    local bv, bt = {}, {}
-    for vk, vv in pairs(B.vars) do bv[vk] = toHost(vv) end
-    for tk, tl2 in pairs(B.tabs) do bt[tk] = toHost(VTab(copyList(tl2))) end
-    out[k] = { vars = bv, tabs = bt }
+  for _, name in ipairs(sortedKeys(env.blocks)) do
+    local B = env.blocks[name]
+    local contents = {}
+    for _, vk in ipairs(sortedKeys(B.vars)) do
+      contents[#contents+1] = { vk, toHost(B.vars[vk]) }
+    end
+    for _, tk in ipairs(sortedKeys(B.tabs)) do
+      contents[#contents+1] = { tk, toHost(VTab(copyList(B.tabs[tk]))) }
+    end
+    for _, fk in ipairs(sortedKeys(B.funcs)) do
+      contents[#contents+1] = { fk, B.funcs[fk].src or "" }
+    end
+    -- типы блока живут в env.types под квалификатором блок.имя (ит. 26)
+    local prefix = name .. "."
+    local btys = {}
+    for tk, td in pairs(env.types) do
+      if tk:sub(1, #prefix) == prefix then btys[#btys+1] = tk end
+    end
+    table.sort(btys)
+    for _, tk in ipairs(btys) do
+      contents[#contents+1] = { tk:sub(#prefix + 1), bodySrc(env.types[tk].body) }
+    end
+    out[#out+1] = contents
   end
   return out
 end
 
 function minus.getTypes()
+  local env = currentEnv()
   local out = {}
-  for k, t in pairs(currentEnv().types) do out[k] = { fields = t.fields } end
+  for _, k in ipairs(sortedKeys(env.types)) do
+    if not k:find(".", 1, true) then -- квалифицированные блок.тип — в getBlocks
+      out[#out+1] = { k, bodySrc(env.types[k].body) }
+    end
+  end
   return out
 end
 
 function minus.getOperations()
+  local env = currentEnv()
   local out = {}
-  for k in pairs(currentEnv().ops) do out[k] = true end
+  for _, k in ipairs(sortedKeys(env.ops)) do
+    if not k:find(".", 1, true) then
+      out[#out+1] = { k, bodySrc(env.ops[k]) }
+    end
+  end
   return out
 end
 
