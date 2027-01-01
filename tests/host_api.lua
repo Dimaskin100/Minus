@@ -289,7 +289,7 @@ minus.safeArgument(nil)
 r, o = run([[
 _MINUS PROGRAM hostapi15
     cty |double|;
-        return |параметр| _+_ |параметр|;
+        return |param| _+_ |param|;
     end;
     cv |s| = double |ab|;
     write v|s|;
@@ -784,7 +784,7 @@ check("link tl-строка нет таблицы", minus.link("tl|nosuch|") == 
 r, o = run([[
 _MINUS PROGRAM hostapi39
     cty |sum2|;
-        return tb|arg|^|1| _+_ tb|arg|^|2|;
+        return |param| _+_ |arg|;
     end;
     cv |s| = sum2|3|^|4|;
     write v|s|;
@@ -802,7 +802,7 @@ check("двухслотовый вызов cty (литера + динамика)
 r, o = run([[
 _MINUS PROGRAM hostapi39x
     cty |sum2|;
-        return tb|arg|^|1| _+_ tb|arg|^|2|;
+        return |param| _+_ |arg|;
     end;
     cv |s3| = sum2|3|^|4|^|5|;
     write v|s3|;
@@ -814,8 +814,8 @@ check("цепочка ^ у типа не продолжается", o == " ")
 r, o = run([[
 _MINUS PROGRAM hostapi39b
     cty |pt|;
-        cv |x| = tb|arg|^|1|;
-        cv |y| = tb|arg|^|2|;
+        cv |x| = |param|;
+        cv |y| = |arg|;
         return |true|;
     end;
     cv |p| = pt|7|^|9|;
@@ -840,12 +840,12 @@ _END_
 check("minusType: двухслотовый вызов", o == "45")
 minus.minusType = nil
 
--- старая запятая-форма и arg1/argN сохранены
+-- запятая-форма вызова типа: слоты собираются в список (param, arg)
 r, o = run([[
 _MINUS PROGRAM hostapi39d
     cty |pt2|;
-        cv |x| = |arg1|;
-        cv |y| = |arg2|;
+        cv |x| = |param|;
+        cv |y| = |arg|;
         return |true|;
     end;
     cv |p| = pt2 |1|, |2|;
@@ -853,14 +853,14 @@ _MINUS PROGRAM hostapi39d
     write p.v|y|;
 _END_
 ]])
-check("старая форма cty сохранена", o == "12")
+check("запятая-форма cty: param и arg", o == "12")
 
 -- голый вызов типа как команда: тело исполняется, результат отбрасывается
 r, o = run([[
 _MINUS PROGRAM hostapi39e
     cty |printer|;
-        write tb|arg|^|1|;
-        write tb|arg|^|2|;
+        write |param|;
+        write |arg|;
     end;
     printer|data|^|text|;
 _END_
@@ -871,7 +871,7 @@ check("голый вызов типа как команда", o == "datatext")
 r, o = run([[
 _MINUS PROGRAM hostapi39f
     cty |side|;
-        cv |z| = tb|arg|^|2|;
+        cv |z| = |arg|;
         write v|z|;
         return |true|;
     end;
@@ -885,8 +885,8 @@ check("голый вызов: динамика и отброшенный экз�
 r, o = run([[
 _MINUS PROGRAM hostapi39g
     cty |type|;
-        write tb|arg|^|1|;
-        write tb|arg|^|2|;
+        write |param|;
+        write |arg|;
     end;
     type|data|^|text|;
     type>v|d| |5|;
@@ -1431,7 +1431,7 @@ minus.setReader(function() return "hello" end)
 r, o = run([[_MINUS PROGRAM hostapi26
     cty |func|;
         l.cv |answer|;
-        function.call>l.v|answer| v|параметр|, v|arg|;
+        function.call>l.v|answer| v|param|, v|arg|;
         return l.v|answer|;
     end;
     cf |function|;
@@ -1654,20 +1654,20 @@ _MINUS PROGRAM hostapi36
 _END_]])
 check("хуков нет: неизвестная команда -> void", o == " ")
 
--- параметр: первый слот типа прописан программистом и не изменяется кодом
+-- param: первый слот типа прописан программистом и не изменяется кодом
 r, o = run([[
 _MINUS PROGRAM hostapi37
     cty |pt|;
-        cv |x| = |параметр|;
-        set>v|параметр| = |hack|;
-        cv |y| = |arg2|;
+        cv |x| = |param|;
+        set>v|param| = |hack|;
+        cv |y| = |arg|;
         return |true|;
     end;
     cv |p| = pt|7|^|9|;
     write p.v|x|;
     write p.v|y|;
 _END_]])
-check("параметр типа: первый слот, кодом не изменяется", o == "79")
+check("param типа: первый слот, кодом не изменяется", o == "79")
 
 print(fails == 0 and "\nВСЕ ТЕСТЫ ПРОЙДЕНЫ" or ("\nПРОВАЛОВ: " .. fails))
 os.exit(fails == 0 and 0 or 1)

@@ -1,7 +1,7 @@
 _MINUS PROGRAM types_ops
     createType |point|;
-        cv |px| = |arg1|;
-        cv |py| = |arg2|;
+        cv |px| = |param|;
+        cv |py| = |arg|;
         return |true|;
     end;
     cv |p| = point |7|, |0|;

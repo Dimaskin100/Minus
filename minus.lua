@@ -35,11 +35,11 @@ minus.baseDir   = ""
 -- Хук неизвестных команд (вердикт владельца): программа объявляет cf |unknown|,
 -- ядро вызывает unknown(имя, арг1, ...) после Lua-колбэка; проверка существования
 -- обязательна. Возврат хука — результат команды (void — прежний закон: молча).
--- Типы: форма имя|arg1|^|arg2| (и ^v|перем|); цепочка из ^ не продолжается —
+-- Типы: форма имя|param|^|arg| (и ^v|перем|); цепочка из ^ не продолжается —
 -- максимум два слота, лишнее отбрасывается; блоки — тот же закон (блок.тип|...|).
--- Слоты в теле cty: "параметр" — первый (до ^, прописан программистом, кодом
--- не изменяется), "arg" — второй/аргумент (после ^); arg1 — алиас параметра,
--- arg2 — алиас аргумента.
+-- Слоты в теле cty: "param" — первый (до ^, прописан программистом, кодом
+-- не изменяется), "arg" — второй/аргумент (после ^); других имён и
+-- таблицы tb|arg|^|i| в типах нет (вердикт владельца).
 minus.onHost         = nil
 minus.minusType      = nil
 minus.minusOperation = nil
@@ -584,7 +584,7 @@ end
 -- запись переменной; dotted имя пишет в блок
 local function setVar(env, ctx, name, value)
   name = resolveTwin(env, name)
-  if name == "параметр" and ctx and ctx.typ then return end -- параметр типа неизменяем кодом
+  if name == "param" and ctx and ctx.typ then return end -- param типа неизменяем кодом
   local blk, key = name:match("^(.-)%.(.+)$")
   if blk then
     if blk == "b" then blk = ctx and ctx.declBlock end
@@ -1263,11 +1263,8 @@ instantiateType = function(env, ctx, name, args)
                    libName = ctx and ctx.libName, declBlock = ctx and ctx.declBlock,
                    vn = ctx and ctx.vn or nil }
     if args and #args > 0 then
-      nctx.locals["arg"] = args[2] or VOID -- аргумент: второй слот, после ^ (вердикт владельца)
-      nctx.locals["параметр"] = args[1] -- параметр: первый слот, прописан программистом
-      for i2, a in ipairs(args) do nctx.locals["arg" .. i2] = a end
-      nctx.localTabs = { arg = {} }
-      for i2, a in ipairs(args) do nctx.localTabs.arg[i2] = a end
+      nctx.locals["param"] = args[1] -- параметр: первый слот, до ^ (вердикт владельца)
+      nctx.locals["arg"] = args[2] or VOID -- аргумент: второй слот, после ^
     end
     runCmds(def.body, env, nctx)
     if I.signal and I.signal.type == "return" then
